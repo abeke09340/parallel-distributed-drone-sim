@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Distributed Drone Sim — Multi-Zoom Telemetry Visualizer</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #121a2b;
+      --border: #23314d;
+      --text: #e2e8f0;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --node0: #3b82f6;
+      --node1: #a855f7;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .title { font-weight: 700; font-size: 15px; letter-spacing: 0.3px; }
+    .subtitle { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    button {
+      background: #1b2740;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.active {
+      background: var(--accent);
+      color: #06121e;
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+    .main-wrap {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    canvas {
+      flex: 1;
+      display: block;
+      cursor: grab;
+      background: radial-gradient(circle at 50% 50%, #0f172a 0%, #070b14 100%);
+    }
+    canvas:active { cursor: grabbing; }
+    aside {
+      width: 290px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 12px;
+    }
+    .card {
+      background: #0e1524;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .card h3 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .row { display: flex; justify-content: space-between; margin: 4px 0; }
+    .badge {
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 11px;
+    }
+    .badge.HEALTHY { background: rgba(34,197,94,0.15); color: var(--ok); }
+    .badge.DEGRADED { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .badge.FAILED, .badge.PARTITIONED { background: rgba(239,68,68,0.18); color: var(--danger); }
+    .badge.OFFLINE { background: rgba(139,155,180,0.18); color: var(--muted); }
+    .legend-item { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title">Distributed Multi-Agent Drone Simulation — Tactical Visualizer</div>
+      <div class="subtitle" id="lodLabel">Zoom: 25% (50 km Strategic View — Points &amp; Boundary)</div>
+    </div>
+    <div class="controls">
+      <button onclick="setZoomIdx(0)" id="z0" class="active">25% (50km)</button>
+      <button onclick="setZoomIdx(1)" id="z1">50% (10km)</button>
+      <button onclick="setZoomIdx(2)" id="z2">75% (4km)</button>
+      <button onclick="setZoomIdx(3)" id="z3">100% (2km)</button>
+      <button onclick="setZoomIdx(4)" id="z4">125% (500m)</button>
+      <button onclick="setZoomIdx(5)" id="z5">150% (100m)</button>
+      <span style="width:10px"></span>
+      <button onclick="focusBoundary()">Center X=25km</button>
+      <button onclick="toggleDemo()" id="demoBtn">Demo Mode: OFF</button>
+    </div>
+  </header>
+
+  <div class="main-wrap">
+    <canvas id="simCanvas"></canvas>
+    <aside>
+      <div class="card">
+        <h3>Node 0 (Region A: 0–25 km)</h3>
+        <div class="row"><span>Health</span><span id="n0Health" class="badge OFFLINE">OFFLINE</span></div>
+        <div class="row"><span>Step</span><strong id="n0Step">-</strong></div>
+        <div class="row"><span>Active Drones</span><strong id="n0Drones">0</strong></div>
+        <div class="row"><span>Migrated Out / In</span><strong id="n0Mig">0 / 0</strong></div>
+      </div>
+
+      <div class="card">
+        <h3>Node 1 (Region B: 25–50 km)</h3>
+        <div class="row"><span>Health</span><span id="n1Health" class="badge OFFLINE">OFFLINE</span></div>
+        <div class="row"><span>Step</span><strong id="n1Step">-</strong></div>
+        <div class="row"><span>Active Drones</span><strong id="n1Drones">0</strong></div>
+        <div class="row"><span>Migrated Out / In</span><strong id="n1Mig">0 / 0</strong></div>
+      </div>
+
+      <div class="card">
+        <h3>LOD &amp; Viewport Stats</h3>
+        <div class="row"><span>Total Rendered</span><strong id="visCount">0</strong></div>
+        <div class="row"><span>Fused Tracks</span><strong id="trackCount">0</strong></div>
+        <div class="row"><span>Camera Center</span><strong id="camPos">25000, 12500 m</strong></div>
+      </div>
+
+      <div class="card">
+        <h3>Legend</h3>
+        <div class="legend-item"><span class="dot" style="background:#3b82f6"></span>Node 0 Drone (Patrol / Recon)</div>
+        <div class="legend-item"><span class="dot" style="background:#a855f7"></span>Node 1 Drone (Patrol / Recon)</div>
+        <div class="legend-item"><span class="dot" style="background:#f97316"></span>Combat / Target Elimination</div>
+        <div class="legend-item"><span class="dot" style="background:#facc15"></span>Evade / High Threat</div>
+        <div class="legend-item"><span class="dot" style="background:#ef4444"></span>Hostile Target (200m radius)</div>
+        <div class="legend-item"><span class="dot" style="background:#22c55e"></span>Fused Sensor Track</div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const WORLD_W = 50000;
+    const WORLD_H = 25000;
+    const BOUNDARY_X = 25000;
+
+    // 6 Non-Linear Zoom Levels per ROADMAP.md (viewSpanMeters across canvas width)
+    const ZOOM_LEVELS = [
+      { pct: 25,  spanM: 52000, label: '25% (50 km Strategic View — Points & Boundary)' },
+      { pct: 50,  spanM: 10000, label: '50% (10 km Sector View — Swarms, Handoff & Danger Radii)' },
+      { pct: 75,  spanM: 4000,  label: '75% (4 km Operational View — Directional Icons & Recon Paths)' },
+      { pct: 100, spanM: 2000,  label: '100% (2 000 m Tactical View — HP Bars, Threat Halos & Firing)' },
+      { pct: 125, spanM: 500,   label: '125% (500 m Close Combat — IDs, Exact HP & Sensor Fusion)' },
+      { pct: 150, spanM: 100,   label: '150% (100 m Macro View — 35m Inspection & Velocity Vectors)' }
+    ];
+
+    let zoomIdx = 0;
+    let camX = 25000;
+    let camY = 12500;
+    let demoMode = false;
+    let demoStep = 0;
+
+    let nodeData = { 0: null, 1: null };
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      canvas.width = canvas.clientWidth;
+      canvas.height = canvas.clientHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function setZoomIdx(idx) {
+      zoomIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, idx));
+      for (let i = 0; i < ZOOM_LEVELS.length; i++) {
+        document.getElementById('z' + i).classList.toggle('active', i === zoomIdx);
+      }
+      document.getElementById('lodLabel').textContent = 'Zoom: ' + ZOOM_LEVELS[zoomIdx].label;
+    }
+
+    function focusBoundary() {
+      camX = 25000;
+      camY = 12500;
+    }
+
+    function toggleDemo() {
+      demoMode = !demoMode;
+      const btn = document.getElementById('demoBtn');
+      btn.textContent = 'Demo Mode: ' + (demoMode ? 'ON' : 'OFF');
+      btn.classList.toggle('active', demoMode);
+    }
+
+    // Panning with mouse
+    let dragging = false, lastMX = 0, lastMY = 0;
+    canvas.addEventListener('mousedown', e => { dragging = true; lastMX = e.clientX; lastMY = e.clientY; });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const pxPerM = canvas.width / ZOOM_LEVELS[zoomIdx].spanM;
+      camX -= (e.clientX - lastMX) / pxPerM;
+      camY -= (e.clientY - lastMY) / pxPerM;
+      camX = Math.max(0, Math.min(WORLD_W, camX));
+      camY = Math.max(0, Math.min(WORLD_H, camY));
+      lastMX = e.clientX;
+      lastMY = e.clientY;
+    });
+
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (e.deltaY < 0 && zoomIdx < ZOOM_LEVELS.length - 1) setZoomIdx(zoomIdx + 1);
+      else if (e.deltaY > 0 && zoomIdx > 0) setZoomIdx(zoomIdx - 1);
+    }, { passive: false });
+
+    function generateDemoSnapshot(rank) {
+      const drones = [];
+      const baseX = rank === 0 ? 12000 : 38000;
+      for (let i = 0; i < 60; i++) {
+        const ang = (demoStep * 0.03) + i * 0.4;
+        const x = baseX + Math.cos(ang) * 11000 + (i % 5) * 400;
+        const y = 12500 + Math.sin(ang * 0.7) * 9000;
+        const st = (i % 12 === 0) ? 8 : (i % 15 === 0 ? 9 : 1);
+        drones.push({
+          id: rank * 10000 + i, x, y,
+          vx: -Math.sin(ang) * 90, vy: Math.cos(ang * 0.7) * 60,
+          hp: st === 9 ? 35 : 100, bat: 92, st,
+          thr: st === 9 ? 0.85 : 0.1, ft: st === 8 ? 1 : -1,
+          wx: x + 600, wy: y - 400
+        });
+      }
+      return {
+        step: demoStep, rank, peer_state: 'HEALTHY', autonomous_mode: false,
+        migrated_out: Math.floor(demoStep / 15), migrated_in: Math.floor(demoStep / 18),
+        active_drones: drones.length, drones,
+        targets: rank === 0 ? [
+          { id: 0, x: 12500, y: 12500, hp: 100, hostile: false, rad: 200, alive: true },
+          { id: 1, x: 24900, y: 12600, hp: 50, hostile: true, rad: 200, alive: true }
+        ] : [{ id: 2, x: 37500, y: 12500, hp: 100, hostile: true, rad: 200, alive: true }],
+        tracks: [{ id: 1, x: 24910, y: 12590, conf: 0.92, cls: true, hostile: true, alive: true }]
+      };
+    }
+
+    async function pollNodes() {
+      if (demoMode) {
+        demoStep++;
+        nodeData[0] = generateDemoSnapshot(0);
+        nodeData[1] = generateDemoSnapshot(1);
+        return;
+      }
+      for (const rank of [0, 1]) {
+        try {
+          const res = await fetch(`http://localhost:${8080 + rank}/state`, { cache: 'no-store' });
+          if (res.ok) nodeData[rank] = await res.json();
+        } catch (_) {
+          // Node offline
+        }
+      }
+    }
+    setInterval(pollNodes, 80);
+
+    function worldToScreen(wx, wy, pxPerM) {
+      return {
+        sx: canvas.width * 0.5 + (wx - camX) * pxPerM,
+        sy: canvas.height * 0.5 + (wy - camY) * pxPerM
+      };
+    }
+
+    function updateSidebar() {
+      for (const r of [0, 1]) {
+        const d = nodeData[r];
+        const badge = document.getElementById(`n${r}Health`);
+        if (!d) {
+          badge.textContent = 'OFFLINE';
+          badge.className = 'badge OFFLINE';
+          continue;
+        }
+        badge.textContent = d.peer_state || 'HEALTHY';
+        badge.className = 'badge ' + (d.peer_state || 'HEALTHY');
+        document.getElementById(`n${r}Step`).textContent = d.step;
+        document.getElementById(`n${r}Drones`).textContent = d.active_drones;
+        document.getElementById(`n${r}Mig`).textContent = `${d.migrated_out} / ${d.migrated_in}`;
+      }
+      document.getElementById('camPos').textContent = `${Math.round(camX)}, ${Math.round(camY)} m`;
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const level = ZOOM_LEVELS[zoomIdx];
+      const pxPerM = canvas.width / level.spanM;
+      const halfW = level.spanM * 0.55;
+      const halfH = (canvas.height / pxPerM) * 0.55;
+
+      // World border & X=25000m Partition Boundary
+      const topLeft = worldToScreen(0, 0, pxPerM);
+      const botRight = worldToScreen(WORLD_W, WORLD_H, pxPerM);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(topLeft.sx, topLeft.sy, botRight.sx - topLeft.sx, botRight.sy - topLeft.sy);
+
+      const bTop = worldToScreen(BOUNDARY_X, 0, pxPerM);
+      const bBot = worldToScreen(BOUNDARY_X, WORLD_H, pxPerM);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bTop.sx, bTop.sy);
+      ctx.lineTo(bBot.sx, bBot.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Handoff Zone [24750, 25250] visible at >= 50%
+      if (level.pct >= 50) {
+        const hzL = worldToScreen(BOUNDARY_X - 250, 0, pxPerM);
+        const hzR = worldToScreen(BOUNDARY_X + 250, WORLD_H, pxPerM);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+        ctx.fillRect(hzL.sx, hzL.sy, hzR.sx - hzL.sx, hzR.sy - hzL.sy);
+      }
+
+      let renderedCount = 0;
+      let totalTracks = 0;
+      const allTargets = [];
+
+      for (const rank of [0, 1]) {
+        const d = nodeData[rank];
+        if (!d) continue;
+        if (d.targets) allTargets.push(...d.targets);
+
+        // Targets & Danger Radii
+        for (const t of (d.targets || [])) {
+          if (!t.alive) continue;
+          if (Math.abs(t.x - camX) > halfW || Math.abs(t.y - camY) > halfH) continue;
+          const p = worldToScreen(t.x, t.y, pxPerM);
+
+          if (level.pct >= 50 && t.hostile) {
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(p.sx, p.sy, Math.max(4, t.rad * pxPerM), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (level.pct >= 150) {
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.arc(p.sx, p.sy, 35 * pxPerM, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.fillStyle = t.hostile ? '#ef4444' : '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, level.pct === 25 ? 4 : 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Sensor Fusion Tracks (visible at >= 75%, labeled at >= 125%)
+        totalTracks += (d.tracks || []).length;
+        if (level.pct >= 75) {
+          for (const tr of (d.tracks || [])) {
+            if (!tr.alive) continue;
+            if (Math.abs(tr.x - camX) > halfW || Math.abs(tr.y - camY) > halfH) continue;
+            const p = worldToScreen(tr.x, tr.y, pxPerM);
+            ctx.strokeStyle = '#22c55e';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(p.sx - 6, p.sy - 6, 12, 12);
+            if (level.pct >= 125) {
+              ctx.fillStyle = '#22c55e';
+              ctx.font = '11px monospace';
+              ctx.fillText(`Track#${tr.id} (${Math.round(tr.conf * 100)}%)`, p.sx + 9, p.sy + 4);
+            }
+          }
+        }
+
+        // Drones with Viewport Culling & LOD
+        for (const dr of (d.drones || [])) {
+          if (Math.abs(dr.x - camX) > halfW || Math.abs(dr.y - camY) > halfH) continue;
+          renderedCount++;
+          const p = worldToScreen(dr.x, dr.y, pxPerM);
+
+          let color = rank === 0 ? '#3b82f6' : '#a855f7';
+          if (dr.st === 8) color = '#f97316';
+          else if (dr.st === 9) color = '#facc15';
+          else if (dr.st === 5) color = '#64748b';
+
+          // LOD 75%: Recon waypoint paths
+          if (level.pct >= 75 && dr.st === 6) {
+            const wp = worldToScreen(dr.wx, dr.wy, pxPerM);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+            ctx.beginPath();
+            ctx.moveTo(p.sx, p.sy);
+            ctx.lineTo(wp.sx, wp.sy);
+            ctx.stroke();
+          }
+
+          // LOD 100%: Threat/EVADE halos & Firing lines
+          if (level.pct >= 100) {
+            if (dr.thr > 0.4 || dr.st === 9) {
+              ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+              ctx.beginPath();
+              ctx.arc(p.sx, p.sy, 11, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            if (dr.st === 8 && dr.ft >= 0) {
+              const tgt = allTargets.find(t => t.id === dr.ft && t.alive);
+              if (tgt) {
+                const tp = worldToScreen(tgt.x, tgt.y, pxPerM);
+                ctx.strokeStyle = 'rgba(249, 115, 22, 0.75)';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(p.sx, p.sy);
+                ctx.lineTo(tp.sx, tp.sy);
+                ctx.stroke();
+              }
+            }
+          }
+
+          // Draw drone point (25-50%) or directional arrow (>=75%)
+          ctx.fillStyle = color;
+          if (level.pct < 75) {
+            ctx.beginPath();
+            ctx.arc(p.sx, p.sy, level.pct === 25 ? 2.5 : 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const angle = Math.atan2(dr.vy, dr.vx);
+            const r = level.pct >= 125 ? 7 : 5.5;
+            ctx.save();
+            ctx.translate(p.sx, p.sy);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(r * 1.4, 0);
+            ctx.lineTo(-r, -r * 0.75);
+            ctx.lineTo(-r * 0.5, 0);
+            ctx.lineTo(-r, r * 0.75);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // LOD 100%: HP Bar
+          if (level.pct >= 100) {
+            const bw = 20, bh = 3;
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(p.sx - bw / 2, p.sy - 13, bw, bh);
+            ctx.fillStyle = dr.hp >= 40 ? '#22c55e' : '#ef4444';
+            ctx.fillRect(p.sx - bw / 2, p.sy - 13, bw * Math.max(0, dr.hp / 100), bh);
+          }
+
+          // LOD 125%: Drone ID & exact HP
+          if (level.pct >= 125) {
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '10px monospace';
+            ctx.fillText(`#${dr.id} (${Math.round(dr.hp)})`, p.sx + 9, p.sy - 4);
+          }
+
+          // LOD 150%: Velocity vector
+          if (level.pct >= 150) {
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(p.sx, p.sy);
+            ctx.lineTo(p.sx + dr.vx * pxPerM * 0.5, p.sy + dr.vy * pxPerM * 0.5);
+            ctx.stroke();
+          }
+        }
+      }
+
+      document.getElementById('visCount').textContent = renderedCount;
+      document.getElementById('trackCount').textContent = totalTracks;
+      updateSidebar();
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

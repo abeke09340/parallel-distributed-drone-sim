@@ -24,6 +24,10 @@ public:
     // Roll back pending migrations that exceeded ACK timeout
     void check_timeouts(uint32_t current_step, uint32_t timeout_steps = 20);
 
+    // Freeze/unfreeze border crossings during autonomous fault mode
+    void set_border_frozen(bool frozen);
+    bool is_border_frozen() const { return border_frozen_; }
+
     // Get statistics
     size_t get_total_migrated_out() const { return total_migrated_out_; }
     size_t get_total_migrated_in() const { return total_migrated_in_; }
@@ -45,6 +49,7 @@ private:
     size_t total_migrated_out_{0};
     size_t total_migrated_in_{0};
     size_t total_rollbacks_{0};
+    bool border_frozen_{false};
 };
 
 }  // namespace sim

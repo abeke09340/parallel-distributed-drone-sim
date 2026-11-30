@@ -81,6 +81,23 @@ struct TaskClaimPayload {
     Vector3 location;
 };
 
+// Asynchronous state checkpoint & replication payload (TAG_CHECKPOINT_SYNC)
+constexpr int32_t MAX_CHECKPOINT_TARGETS = 16;
+constexpr int32_t MAX_CHECKPOINT_BORDER_DRONES = 16;
+
+struct CheckpointSyncPayload {
+    int32_t sender_rank{0};
+    uint32_t step{0};
+    int32_t active_drone_count{0};
+    int32_t target_count{0};
+    TargetEntity targets[MAX_CHECKPOINT_TARGETS]{};
+    int32_t border_drone_count{0};
+    DroneState border_drones[MAX_CHECKPOINT_BORDER_DRONES]{};
+};
+
+static_assert(std::is_trivially_copyable_v<CheckpointSyncPayload>,
+              "CheckpointSyncPayload must be trivially copyable for MPI");
+
 static_assert(std::is_trivially_copyable_v<MigrationPayload>,
               "MigrationPayload must be trivially copyable for MPI");
 static_assert(std::is_trivially_copyable_v<MigrationAckPayload>,

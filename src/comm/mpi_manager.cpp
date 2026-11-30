@@ -144,6 +144,10 @@ void MpiManager::send_task_claim(int dest_rank, const TaskClaimPayload& claim) {
     post_isend(dest_rank, TAG_TASK_CLAIM, &claim, sizeof(TaskClaimPayload));
 }
 
+void MpiManager::send_checkpoint_sync(int dest_rank, const CheckpointSyncPayload& checkpoint) {
+    post_isend(dest_rank, TAG_CHECKPOINT_SYNC, &checkpoint, sizeof(CheckpointSyncPayload));
+}
+
 namespace {
 template <typename T>
 void recv_typed_batch(MPI_Status& probe_status, std::vector<T>& out) {
@@ -174,7 +178,8 @@ void MpiManager::poll_incoming_messages(
     std::vector<CombatEventPayload>* incoming_combat_events,
     std::vector<TaskAuctionPayload>* incoming_task_announces,
     std::vector<TaskBidPayload>* incoming_task_bids,
-    std::vector<TaskClaimPayload>* incoming_task_claims
+    std::vector<TaskClaimPayload>* incoming_task_claims,
+    std::vector<CheckpointSyncPayload>* incoming_checkpoints
 ) {
     if (size_ <= 1) return;
 
@@ -239,6 +244,17 @@ void MpiManager::poll_incoming_messages(
             case TAG_TASK_CLAIM:
                 if (incoming_task_claims != nullptr) {
                     recv_typed_batch(status, *incoming_task_claims);
+                } else {
+                    int byte_count = 0;
+                    MPI_Get_count(&status, MPI_BYTE, &byte_count);
+                    std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
+                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                }
+                break;
+            case TAG_CHECKPOINT_SYNC:
+                if (incoming_checkpoints != nullptr) {
+                    recv_typed_batch(status, *incoming_checkpoints);
                 } else {
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);

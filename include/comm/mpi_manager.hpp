@@ -35,6 +35,7 @@ public:
     void send_task_announce(int dest_rank, const TaskAuctionPayload& announce);
     void send_task_bid(int dest_rank, const TaskBidPayload& bid);
     void send_task_claim(int dest_rank, const TaskClaimPayload& claim);
+    void send_checkpoint_sync(int dest_rank, const CheckpointSyncPayload& checkpoint);
 
     // Reclaim completed non-blocking send buffers
     void flush_completed_sends();
@@ -48,7 +49,8 @@ public:
         std::vector<CombatEventPayload>* incoming_combat_events = nullptr,
         std::vector<TaskAuctionPayload>* incoming_task_announces = nullptr,
         std::vector<TaskBidPayload>* incoming_task_bids = nullptr,
-        std::vector<TaskClaimPayload>* incoming_task_claims = nullptr
+        std::vector<TaskClaimPayload>* incoming_task_claims = nullptr,
+        std::vector<CheckpointSyncPayload>* incoming_checkpoints = nullptr
     );
 
     // Barrier sync
