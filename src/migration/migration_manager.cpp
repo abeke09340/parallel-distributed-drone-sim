@@ -6,7 +6,24 @@ namespace sim {
 MigrationManager::MigrationManager(SimulationEngine& engine, MpiManager& mpi)
     : engine_(engine), mpi_(mpi) {}
 
+void MigrationManager::set_border_frozen(bool frozen) {
+    if (frozen && !border_frozen_) {
+        // Roll back any in-flight outbound migrations so drones stay active locally
+        for (const auto& [drone_id, pending] : pending_acks_) {
+            (void)pending;
+            engine_.rollback_migrated_out(drone_id);
+            total_rollbacks_++;
+        }
+        pending_acks_.clear();
+    }
+    border_frozen_ = frozen;
+}
+
 void MigrationManager::process_outbound_migrations() {
+    if (border_frozen_) {
+        return;
+    }
+
     auto crossing_drones = engine_.extract_boundary_crossing_drones();
     if (crossing_drones.empty()) return;
 

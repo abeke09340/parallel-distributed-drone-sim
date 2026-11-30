@@ -99,13 +99,13 @@ Phase 4: Fault Tolerance, Evaluation & Visualization (Week 7 - 8)
 ## Phase 4: Fault Tolerance, Evaluation & Visualization
 **Objective:** Node failure recovery, network partition tolerance, multi-zoom visualization, and final evaluation.
 
-- [ ] **Heartbeat Monitor & Timeout Handler** (`fault_manager.cpp`)
+- [x] **Heartbeat Monitor & Timeout Handler** (`fault_manager.cpp`)
   - Periodic ping/pong, detect missing rank after threshold, switch to autonomous mode (freeze border crossing).
-- [ ] **State Checkpointing & Asynchronous Replication**
+- [x] **State Checkpointing & Asynchronous Replication**
   - Periodic snapshot of active mission tracks, drone HP/states, alive/eliminated targets, and border states (`TAG_CHECKPOINT_SYNC`).
-- [ ] **Split-Brain & Partition Reconciliation**
-  - Simulate network cut (`mpirun` partition injection), resume from checkpoint and reconcile sequence logs.
-- [ ] **Telemetry Bridge & Multi-Zoom Visualizer** (`bridge.cpp`, `visualization/`)
+- [x] **Split-Brain & Partition Reconciliation**
+  - Simulate network cut (`mpirun` partition injection), resume from checkpoint and reconcile sequence logs (`tests/fault_tolerance_test.cpp`).
+- [x] **Telemetry Bridge & Multi-Zoom Visualizer** (`bridge.cpp`, `visualization/index.html`)
   - Decoupled non-blocking TCP/WebSocket server broadcasting throttled (10–20 FPS) NaN-safe JSON snapshots to HTML5 Canvas / Unity.
   - **6 Non-Linear Zoom Levels with LOD & Viewport Culling:**
     - `25%` (`50 km` / full `25 km` sector) — points & border only (no labels/HP bars)
@@ -114,7 +114,15 @@ Phase 4: Fault Tolerance, Evaluation & Visualization (Week 7 - 8)
     - `100%` (`2 000 m`) — tactical view: HP bars, threat/EVADE halos, firing lines
     - `125%` (`500 m`) — close combat: drone IDs, exact HP numbers, `Sensor Fusion` estimates
     - `150%` (`100 m`) — macro view: `30–40 m` `OBJECT_INSPECTION` approach & velocity vectors
-- [ ] **Experimental Benchmark Scripts & Final Report Data**
+- [x] **Experimental Benchmark Scripts & Final Report Data** (`scripts/run_benchmarks.sh`)
   - Speedup curves (OpenMP 1, 2, 4, 8 threads).
   - Distribution overhead (Single-node vs 2-node).
   - Migration latency & recovery time graphs.
+
+### 📝 Phase 4 Implementation Notes (for Team / AI Context)
+> - `include/fault_tolerance/fault_manager.hpp` & `src/fault_tolerance/fault_manager.cpp`: Added `HEALTHY -> DEGRADED -> FAILED / PARTITIONED` state tracking, `is_autonomous_mode()`, `mark_partitioned()`, `consume_reconnection_event()`, `build_checkpoint()`, `store_peer_checkpoint()`, and `reconcile_after_partition()` (measuring recovery time in microseconds).
+> - `include/migration/migration_manager.hpp/cpp`: Added `set_border_frozen()` to freeze outbound migrations and roll back in-flight `pending_acks_` during network partitions/node failure.
+> - `include/comm/protocol.hpp` & `mpi_manager.hpp/cpp`: Added `CheckpointSyncPayload` (up to 16 targets + 16 border drones), `send_checkpoint_sync()`, and optional 9th arg `incoming_checkpoints` in `poll_incoming_messages()`.
+> - `include/visualization/bridge.hpp` & `src/visualization/bridge.cpp`: Cross-platform non-blocking HTTP/JSON telemetry server (`http://localhost:8080/state` for Node 0, `:8081/state` for Node 1) throttled to 10–20 FPS with NaN-safe float serialization.
+> - `visualization/index.html`: Standalone HTML5 Canvas visualizer with viewport culling, 6 non-linear zoom levels (`25%`–`150%`), node health HUD, and offline Demo Mode.
+> - `tests/fault_tolerance_test.cpp` & `scripts/run_benchmarks.sh`: Added 2-rank split-brain/recovery test and full benchmark runner script.

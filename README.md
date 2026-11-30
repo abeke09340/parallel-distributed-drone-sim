@@ -81,6 +81,7 @@ For in-depth diagrams and message formats, see [ARCHITECTURE.md](ARCHITECTURE.md
 ├── .clang-format               # Code formatting rules (Google style C++20)
 ├── scripts/
 │   ├── run_local.sh            # Run 2 simulation nodes locally via MPI
+│   ├── run_benchmarks.sh       # Run full OpenMP & MPI experimental benchmark suite
 │   └── setup_env.sh            # Setup dependencies on macOS / Linux
 ├── include/
 │   ├── core/
@@ -113,8 +114,10 @@ For in-depth diagrams and message formats, see [ARCHITECTURE.md](ARCHITECTURE.md
 │   └── main.cpp                # Distributed MPI node entry point
 ├── tests/
 │   ├── migration_test.cpp      # Phase 2 2-node MPI migration & zero-duplicate test
-│   └── phase3_test.cpp         # Phase 3 sensor fusion, combat FSM & cross-sector auction test
-└── visualization/              # Unity client or telemetry bridges
+│   ├── phase3_test.cpp         # Phase 3 sensor fusion, combat FSM & cross-sector auction test
+│   └── fault_tolerance_test.cpp# Phase 4 split-brain & checkpoint reconciliation test
+└── visualization/
+    └── index.html              # Multi-zoom (25%-150%) HTML5 Canvas telemetry visualizer
 ```
 
 ---
@@ -173,6 +176,11 @@ mpirun -np 2 ./build/migration_test
 
 # Run Phase 3 sensor fusion, combat FSM & cross-sector auction test
 mpirun -np 2 ./build/phase3_test
+
+# Run Phase 4 split-brain & checkpoint reconciliation test
+mpirun -np 2 ./build/fault_tolerance_test
+
+# Open visualization/index.html in any browser while simulation_node is running (ports 8080/8081)
 ```
 
 > **Cross-Platform Note (Windows + macOS):** For distributed runs between a Windows PC and a Mac over LAN/ZeroTier, build and run `simulation_node` and `migration_test` inside **WSL2 (Ubuntu) with OpenMPI** so both machines use the exact same OpenMPI wire protocol. Native Windows (MSVC) continues to support standalone `local_benchmark.exe` without MPI.

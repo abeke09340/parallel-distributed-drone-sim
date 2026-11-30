@@ -5,6 +5,7 @@
 #include "fusion/sensor_fusion.hpp"
 #include "task_allocation/task_coordinator.hpp"
 #include "fault_tolerance/fault_manager.hpp"
+#include "visualization/bridge.hpp"
 
 #include <iostream>
 #include <vector>
@@ -51,6 +52,8 @@ int main(int argc, char** argv) {
     sim::SensorFusionManager fusion_mgr(rank);
     sim::TaskCoordinator task_coord(rank, engine);
     sim::FaultManager fault_mgr(rank, peer_rank);
+    sim::TelemetryBridge telemetry_bridge(rank, 8080, 15);
+    telemetry_bridge.start();
 
     // Inject an initial mission
     sim::Task mission;
@@ -95,9 +98,13 @@ int main(int argc, char** argv) {
         // Step C: Detect boundary crossings and trigger outbound migrations
         migration_mgr.process_outbound_migrations();
 
-        // Step D: Send periodic heartbeat
+        // Step D: Send periodic heartbeat & asynchronous state checkpoint
         if (step % config.heartbeat_interval_steps == 0) {
             mpi.send_heartbeat(peer_rank, step, static_cast<int>(engine.get_active_drone_count()));
+        }
+        if (step % config.checkpoint_interval_steps == 0 && !fault_mgr.is_autonomous_mode()) {
+            auto cp = fault_mgr.build_checkpoint(static_cast<uint32_t>(step), engine);
+            mpi.send_checkpoint_sync(peer_rank, cp);
         }
 
         // Step E: Non-blocking MPI message polling
@@ -109,6 +116,7 @@ int main(int argc, char** argv) {
         std::vector<sim::TaskAuctionPayload> incoming_announces;
         std::vector<sim::TaskBidPayload> incoming_bids;
         std::vector<sim::TaskClaimPayload> incoming_claims;
+        std::vector<sim::CheckpointSyncPayload> incoming_checkpoints;
 
         mpi.poll_incoming_messages(
             incoming_migrations,
@@ -118,7 +126,8 @@ int main(int argc, char** argv) {
             &incoming_combat,
             &incoming_announces,
             &incoming_bids,
-            &incoming_claims
+            &incoming_claims,
+            &incoming_checkpoints
         );
 
         // Step F: Handle incoming MPI data
@@ -142,7 +151,13 @@ int main(int argc, char** argv) {
             }
         }
         for (const auto& hb : incoming_heartbeats) {
-            fault_mgr.record_heartbeat(hb);
+            fault_mgr.record_heartbeat(hb, static_cast<uint32_t>(step));
+        }
+        for (const auto& cp : incoming_checkpoints) {
+            fault_mgr.store_peer_checkpoint(cp);
+        }
+        if (fault_mgr.consume_reconnection_event()) {
+            fault_mgr.reconcile_after_partition(engine, fusion_mgr);
         }
 
         // Step G: Process tasks, force-ratio auctions, decay stale tracks, check timeouts & liveness
@@ -164,6 +179,12 @@ int main(int argc, char** argv) {
         fusion_mgr.decay_tracks(step);
         migration_mgr.check_timeouts(static_cast<uint32_t>(step));
         fault_mgr.check_liveness(step);
+        migration_mgr.set_border_frozen(fault_mgr.is_autonomous_mode());
+
+        // Throttled (15 FPS) non-blocking JSON telemetry snapshot
+        telemetry_bridge.publish_snapshot(
+            static_cast<uint32_t>(step), engine, fusion_mgr, migration_mgr, fault_mgr
+        );
 
         // Step H: Telemetry log every 30 steps
         if (step % 30 == 0 || step == total_steps) {
