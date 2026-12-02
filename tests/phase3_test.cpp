@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     bool target_eliminated = false;
     uint64_t total_combat_events = 0;
 
-    for (int step = 1; step <= 250; ++step) {
+    for (int step = 1; step <= 350; ++step) {
         engine.step(config.delta_time);
 
         auto local_obs = engine.collect_sensor_observations();

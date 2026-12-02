@@ -87,7 +87,7 @@ void Drone::update(float dt) {
     state_.seq_num++;
 }
 
-void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entities, float /*dt*/) {
+void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entities, float dt) {
     if (state_.status == DroneStatus::FAILED ||
         state_.status == DroneStatus::MIGRATING_OUT ||
         state_.status == DroneStatus::MIGRATING_IN) {
@@ -109,6 +109,20 @@ void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entiti
                 nearest_hostile_pos = target.position;
                 has_nearby_hostile = true;
             }
+        }
+    }
+
+    // Hostile return-fire damage inside threat radius (scales with proximity)
+    if (has_nearby_hostile) {
+        const float return_fire_dps = 2.5f + 4.5f * max_proximity_threat;
+        state_.hp = std::max(0.0f, state_.hp - return_fire_dps * dt);
+        if (state_.hp <= 0.0f) {
+            state_.status = DroneStatus::FAILED;
+            state_.velocity = Vector3{0.0f, 0.0f, 0.0f};
+            state_.firing_target_id = -1;
+            state_.assigned_task_id = -1;
+            state_.threat_level = 1.0f;
+            return;
         }
     }
 

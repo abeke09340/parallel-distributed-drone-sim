@@ -16,7 +16,7 @@ struct SimulationConfig {
 
     // Agent population & scale-matched kinematics/engagement
     int drones_per_node{500};
-    float max_speed{90.0f};              // m/s (80-100 m/s for 25 km sector scale)
+    float max_speed{45.0f};              // m/s (~162 km/h: slightly faster than real UAVs for smooth visuals)
     float battery_drain_rate{0.02f};     // % per second
     float radar_range{1200.0f};          // m
     float inspection_range{35.0f};       // m (30-40 m close inspection)

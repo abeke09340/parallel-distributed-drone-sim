@@ -126,7 +126,17 @@ void TaskCoordinator::process_pending_tasks() {
 void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
     auto& drones = engine_.get_mutable_drones();
     const auto& tracks = fusion.get_tracks();
+    const auto& entities = engine_.get_target_entities();
     const float inspection_range = get_global_config().inspection_range;
+
+    auto is_target_dead = [&tracks, &entities](int32_t target_id) -> bool {
+        if (target_id < 0) return false;
+        for (const auto& e : entities) {
+            if (e.id == target_id) return !e.alive;
+        }
+        auto tr_it = tracks.find(target_id);
+        return (tr_it != tracks.end()) && !tr_it->second.alive;
+    };
 
     for (auto& task : tasks_) {
         if (task.completed || task.assigned_drone_id < 0) continue;
@@ -134,7 +144,10 @@ void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
         auto drone_it = std::find_if(drones.begin(), drones.end(),
             [&task](const Drone& d) { return d.get_id() == task.assigned_drone_id; });
         if (drone_it == drones.end()) {
-            // Drone migrated out or no longer local; keep task tracked or completed
+            // Drone migrated out or no longer local; mark completed if its target is dead
+            if (task.type == TaskType::TARGET_ELIMINATION && is_target_dead(task.target_id)) {
+                task.completed = true;
+            }
             continue;
         }
         if (drone_it->get_status() == DroneStatus::FAILED ||
@@ -159,7 +172,9 @@ void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
             }
         } else if (task.type == TaskType::OBJECT_INSPECTION) {
             auto tr_it = tracks.find(task.target_id);
-            if (tr_it != tracks.end()) {
+            if (is_target_dead(task.target_id)) {
+                task.completed = true;
+            } else if (tr_it != tracks.end()) {
                 drone_it->set_waypoint(tr_it->second.estimated_position);
                 if (tr_it->second.classified ||
                     drone_it->get_position().distance_to(tr_it->second.estimated_position) <= inspection_range) {
@@ -167,11 +182,11 @@ void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
                 }
             }
         } else if (task.type == TaskType::TARGET_ELIMINATION) {
-            auto tr_it = tracks.find(task.target_id);
-            if (tr_it != tracks.end()) {
-                if (!tr_it->second.alive) {
-                    task.completed = true;
-                } else {
+            if (is_target_dead(task.target_id)) {
+                task.completed = true;
+            } else {
+                auto tr_it = tracks.find(task.target_id);
+                if (tr_it != tracks.end()) {
                     task.location = tr_it->second.estimated_position;
                     drone_it->set_waypoint(task.location);
                 }
@@ -182,6 +197,40 @@ void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
             drone_it->set_status(DroneStatus::PATROL);
             drone_it->get_mutable_state().assigned_task_id = -1;
             drone_it->get_mutable_state().firing_target_id = -1;
+        }
+    }
+
+    // Release any drone (including migrated cross-sector reinforcements) whose combat target is dead
+    for (auto& d : drones) {
+        if (d.get_status() == DroneStatus::TARGET_ELIMINATION &&
+            is_target_dead(d.get_state().firing_target_id)) {
+            d.set_status(DroneStatus::PATROL);
+            d.get_mutable_state().assigned_task_id = -1;
+            d.get_mutable_state().firing_target_id = -1;
+        }
+    }
+
+    // Auto-create OBJECT_INSPECTION tasks for newly detected unclassified tracks in local region
+    const auto& bounds = engine_.get_bounds();
+    for (const auto& [tid, tr] : tracks) {
+        if (!tr.alive || tr.classified || !bounds.contains(tr.estimated_position)) continue;
+        bool already_tracked = false;
+        for (const auto& t : tasks_) {
+            if (!t.completed && t.target_id == tid) {
+                already_tracked = true;
+                break;
+            }
+        }
+        if (!already_tracked) {
+            Task inspect;
+            inspect.task_id = next_task_id_++;
+            inspect.type = TaskType::OBJECT_INSPECTION;
+            inspect.target_id = tid;
+            inspect.location = tr.estimated_position;
+            inspect.priority = 5;
+            if (try_assign_local_drone(inspect)) {
+                tasks_.push_back(inspect);
+            }
         }
     }
 }

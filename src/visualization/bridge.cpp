@@ -13,9 +13,11 @@
 #pragma comment(lib, "ws2_32.lib")
 #else
 #include <arpa/inet.h>
+#include <csignal>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -101,6 +103,8 @@ bool TelemetryBridge::start() {
     ioctlsocket(s, FIONBIO, &non_blocking);
     listen_socket_ = static_cast<uintptr_t>(s);
 #else
+    // Prevent SIGPIPE from terminating simulation_node if browser closes tab mid-send
+    std::signal(SIGPIPE, SIG_IGN);
     int flags = fcntl(s, F_GETFL, 0);
     fcntl(s, F_SETFL, flags | O_NONBLOCK);
     listen_socket_ = s;
@@ -140,15 +144,29 @@ void TelemetryBridge::server_loop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
+        DWORD timeout_ms = 250;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
 #else
         int client = accept(listen_socket_, nullptr, nullptr);
         if (client < 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
+        timeval tv{0, 250000};  // 250ms timeout avoids hangs on browser preconnects / Wi-Fi stalls
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#ifdef SO_NOSIGPIPE
+        int nosig = 1;
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &nosig, sizeof(nosig));
+#endif
 #endif
         char req_buf[512];
-        recv(client, req_buf, sizeof(req_buf), 0);
+        int n = static_cast<int>(recv(client, req_buf, sizeof(req_buf), 0));
+        if (n <= 0) {
+            close_raw_socket(client);
+            continue;
+        }
 
         std::string payload = get_latest_json();
         std::ostringstream resp;
@@ -161,7 +179,11 @@ void TelemetryBridge::server_loop() {
              << payload;
 
         std::string resp_str = resp.str();
+#ifdef MSG_NOSIGNAL
+        send(client, resp_str.data(), static_cast<int>(resp_str.size()), MSG_NOSIGNAL);
+#else
         send(client, resp_str.data(), static_cast<int>(resp_str.size()), 0);
+#endif
         close_raw_socket(client);
     }
 }
