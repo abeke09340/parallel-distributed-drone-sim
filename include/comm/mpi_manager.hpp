@@ -63,11 +63,34 @@ private:
     };
 
     void post_isend(int dest_rank, MpiMessageTag tag, const void* data, size_t bytes);
+    bool init_tcp_transport(int* argc, char*** argv);
+    void tcp_ensure_connected();
+    void tcp_send_frame(int32_t tag, const void* data, size_t bytes);
+    void tcp_poll_frames(
+        std::vector<MigrationPayload>& incoming_migrations,
+        std::vector<MigrationAckPayload>& incoming_acks,
+        std::vector<HeartbeatPayload>& incoming_heartbeats,
+        std::vector<SensorObservation>& incoming_observations,
+        std::vector<CombatEventPayload>* incoming_combat_events,
+        std::vector<TaskAuctionPayload>* incoming_task_announces,
+        std::vector<TaskBidPayload>* incoming_task_bids,
+        std::vector<TaskClaimPayload>* incoming_task_claims,
+        std::vector<CheckpointSyncPayload>* incoming_checkpoints
+    );
 
     int rank_{0};
     int size_{1};
     std::string hostname_;
     std::list<PendingSend> pending_sends_;
+
+    // Direct TCP transport mode (--tcp --rank R --port P --peer IP:PORT)
+    bool tcp_mode_{false};
+    int tcp_listen_fd_{-1};
+    int tcp_peer_fd_{-1};
+    uint16_t tcp_listen_port_{9000};
+    std::string tcp_peer_ip_;
+    uint16_t tcp_peer_port_{9000};
+    std::vector<uint8_t> tcp_recv_buf_;
 };
 
 }  // namespace sim
