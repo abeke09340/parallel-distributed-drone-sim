@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -454,6 +455,38 @@ class LauncherHandler(BaseHTTPRequestHandler):
 
         if path == "/api/info":
             self._send_json(200, get_info_dict())
+            return
+
+        if path == "/api/state":
+            qs = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            raw_host = (qs.get("host", ["localhost"])[0] or "localhost").strip()
+            try:
+                port = int(qs.get("port", ["8080"])[0])
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "Invalid port"})
+                return
+            if port not in (8080, 8081):
+                self._send_json(400, {"ok": False, "error": "Port must be 8080 or 8081"})
+                return
+            host = "127.0.0.1" if raw_host in ("localhost", "127.0.0.1") else validate_ip(raw_host)
+            if not host:
+                self._send_json(400, {"ok": False, "error": "Invalid host"})
+                return
+            try:
+                with urllib.request.urlopen(f"http://{host}:{port}/state", timeout=1.0) as resp:
+                    raw = resp.read()
+                self.send_response(200)
+                self._send_cors()
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except Exception:
+                self.send_response(502)
+                self._send_cors()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             return
 
         self.send_error(404, "Not found")
