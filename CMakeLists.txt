@@ -71,34 +71,36 @@ target_include_directories(local_benchmark PUBLIC
 )
 
 # -----------------------------------------------------------------------------
-# Target 2: Distributed MPI Simulation Node (Built when MPI is available)
+# Target 2: Distributed Simulation Node (MPI when available, always supports --tcp)
 # -----------------------------------------------------------------------------
+set(SIMULATION_SOURCES
+    ${CORE_SIMULATION_SOURCES}
+    src/comm/mpi_manager.cpp
+    src/migration/migration_manager.cpp
+    src/fusion/sensor_fusion.cpp
+    src/task_allocation/task_coordinator.cpp
+    src/fault_tolerance/fault_manager.cpp
+    src/visualization/bridge.cpp
+    src/main.cpp
+)
+
+add_executable(simulation_node ${SIMULATION_SOURCES})
+
+target_link_libraries(simulation_node PRIVATE
+    OpenMP::OpenMP_CXX
+    Threads::Threads
+    $<$<BOOL:${WIN32}>:ws2_32>
+)
+
+target_include_directories(simulation_node PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
 if(MPI_CXX_FOUND)
-    set(SIMULATION_SOURCES
-        ${CORE_SIMULATION_SOURCES}
-        src/comm/mpi_manager.cpp
-        src/migration/migration_manager.cpp
-        src/fusion/sensor_fusion.cpp
-        src/task_allocation/task_coordinator.cpp
-        src/fault_tolerance/fault_manager.cpp
-        src/visualization/bridge.cpp
-        src/main.cpp
-    )
-
-    add_executable(simulation_node ${SIMULATION_SOURCES})
-
-    target_link_libraries(simulation_node PRIVATE
-        MPI::MPI_CXX
-        OpenMP::OpenMP_CXX
-        Threads::Threads
-        $<$<BOOL:${WIN32}>:ws2_32>
-    )
-
-    target_include_directories(simulation_node PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
-        ${MPI_CXX_INCLUDE_PATH}
-    )
+    target_compile_definitions(simulation_node PRIVATE SIM_HAS_MPI=1)
+    target_link_libraries(simulation_node PRIVATE MPI::MPI_CXX)
+    target_include_directories(simulation_node PUBLIC ${MPI_CXX_INCLUDE_PATH})
 
     add_executable(migration_test
         ${CORE_SIMULATION_SOURCES}
@@ -107,10 +109,12 @@ if(MPI_CXX_FOUND)
         tests/migration_test.cpp
     )
 
+    target_compile_definitions(migration_test PRIVATE SIM_HAS_MPI=1)
     target_link_libraries(migration_test PRIVATE
         MPI::MPI_CXX
         OpenMP::OpenMP_CXX
         Threads::Threads
+        $<$<BOOL:${WIN32}>:ws2_32>
     )
 
     target_include_directories(migration_test PUBLIC
@@ -130,10 +134,12 @@ if(MPI_CXX_FOUND)
         tests/phase3_test.cpp
     )
 
+    target_compile_definitions(phase3_test PRIVATE SIM_HAS_MPI=1)
     target_link_libraries(phase3_test PRIVATE
         MPI::MPI_CXX
         OpenMP::OpenMP_CXX
         Threads::Threads
+        $<$<BOOL:${WIN32}>:ws2_32>
     )
 
     target_include_directories(phase3_test PUBLIC
@@ -153,10 +159,12 @@ if(MPI_CXX_FOUND)
         tests/fault_tolerance_test.cpp
     )
 
+    target_compile_definitions(fault_tolerance_test PRIVATE SIM_HAS_MPI=1)
     target_link_libraries(fault_tolerance_test PRIVATE
         MPI::MPI_CXX
         OpenMP::OpenMP_CXX
         Threads::Threads
+        $<$<BOOL:${WIN32}>:ws2_32>
     )
 
     target_include_directories(fault_tolerance_test PUBLIC
@@ -167,10 +175,10 @@ if(MPI_CXX_FOUND)
 
     add_test(NAME Phase4FaultToleranceTest COMMAND ${MPIEXEC_EXECUTABLE} -np 2 $<TARGET_FILE:fault_tolerance_test>)
 
-    message(STATUS "MPI found: building 'local_benchmark', 'simulation_node', 'migration_test', 'phase3_test', and 'fault_tolerance_test'")
+    message(STATUS "MPI found: building 'local_benchmark', 'simulation_node' (MPI + TCP), and MPI tests")
     message(STATUS "MPI CXX Compiler: ${MPI_CXX_COMPILER}")
 else()
-    message(STATUS "MPI not found: skipping 'simulation_node' target. Building 'local_benchmark' (Phase 1 OpenMP).")
+    message(STATUS "MPI not found: building 'local_benchmark' and 'simulation_node' (TCP-only mode)")
 endif()
 
 # Optional: Add testing if enabled

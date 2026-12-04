@@ -1,28 +1,155 @@
 #include "comm/mpi_manager.hpp"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <csignal>
+#endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <iostream>
 #include <thread>
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
 
 namespace sim {
 
+namespace {
+
+constexpr intptr_t kInvalidSock = -1;
+
+#ifdef _WIN32
+using NativeSock = SOCKET;
+inline NativeSock to_native(intptr_t fd) { return static_cast<NativeSock>(fd); }
+inline intptr_t from_native(NativeSock s) {
+    return (s == INVALID_SOCKET) ? kInvalidSock : static_cast<intptr_t>(s);
+}
+inline void close_sock(intptr_t& fd) {
+    if (fd != kInvalidSock) {
+        closesocket(to_native(fd));
+        fd = kInvalidSock;
+    }
+}
+inline bool set_nonblocking(intptr_t fd, bool nb) {
+    u_long mode = nb ? 1 : 0;
+    return ioctlsocket(to_native(fd), FIONBIO, &mode) == 0;
+}
+inline bool last_err_would_block() {
+    int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS;
+}
+#else
+using NativeSock = int;
+inline NativeSock to_native(intptr_t fd) { return static_cast<NativeSock>(fd); }
+inline intptr_t from_native(NativeSock s) { return (s < 0) ? kInvalidSock : static_cast<intptr_t>(s); }
+inline void close_sock(intptr_t& fd) {
+    if (fd != kInvalidSock) {
+        close(to_native(fd));
+        fd = kInvalidSock;
+    }
+}
+inline bool set_nonblocking(intptr_t fd, bool nb) {
+    int flags = fcntl(to_native(fd), F_GETFL, 0);
+    if (flags < 0) return false;
+    return fcntl(to_native(fd), F_SETFL, nb ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) == 0;
+}
+inline bool last_err_would_block() {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS;
+}
+#endif
+
+bool connect_with_timeout(intptr_t fd, const sockaddr_in& peer_addr, int timeout_ms) {
+    set_nonblocking(fd, true);
+    int rc = connect(to_native(fd), reinterpret_cast<const sockaddr*>(&peer_addr), sizeof(peer_addr));
+    if (rc == 0) {
+        set_nonblocking(fd, false);
+        return true;
+    }
+    if (!last_err_would_block()) {
+        return false;
+    }
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(to_native(fd), &wfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    int sel = select(static_cast<int>(to_native(fd)) + 1, nullptr, &wfds, nullptr, &tv);
+    if (sel <= 0) return false;
+    int so_err = 0;
+    socklen_t len = sizeof(so_err);
+    if (getsockopt(to_native(fd), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &len) != 0 ||
+        so_err != 0) {
+        return false;
+    }
+    set_nonblocking(fd, false);
+    return true;
+}
+
+bool send_exact_blocking(intptr_t fd, const uint8_t* data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        int n = static_cast<int>(
+            send(to_native(fd), reinterpret_cast<const char*>(data + sent),
+                 static_cast<int>(len - sent), MSG_NOSIGNAL));
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool recv_exact_with_timeout(intptr_t fd, uint8_t* dst, size_t len, int timeout_ms) {
+    size_t got = 0;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (got < len) {
+        auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       deadline - std::chrono::steady_clock::now())
+                       .count();
+        if (rem <= 0) return false;
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(to_native(fd), &rfds);
+        timeval tv{};
+        tv.tv_sec = static_cast<long>(rem / 1000);
+        tv.tv_usec = static_cast<long>((rem % 1000) * 1000);
+        int sel = select(static_cast<int>(to_native(fd)) + 1, &rfds, nullptr, nullptr, &tv);
+        if (sel <= 0) return false;
+        int n = static_cast<int>(recv(to_native(fd), reinterpret_cast<char*>(dst + got),
+                                      static_cast<int>(len - got), 0));
+        if (n <= 0) return false;
+        got += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+}  // namespace
+
 MpiManager::MpiManager(int* argc, char*** argv) {
     if (init_tcp_transport(argc, argv)) {
         return;
     }
 
+#ifdef SIM_HAS_MPI
     int provided = 0;
     MPI_Init_thread(argc, argv, MPI_THREAD_FUNNELED, &provided);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank_);
@@ -35,15 +162,28 @@ MpiManager::MpiManager(int* argc, char*** argv) {
 
     std::cout << "[MPI Init] Rank " << rank_ << " / " << size_ << " running on host: " << hostname_
               << " (Thread level: " << provided << ")\n";
+#else
+    rank_ = 0;
+    size_ = 1;
+    hostname_ = "localhost";
+    std::cout << "[Standalone Init] Built without MPI; running single-node (pass --tcp for 2-PC mode)\n";
+#endif
 }
 
 MpiManager::~MpiManager() {
     if (tcp_mode_) {
-        if (tcp_peer_fd_ >= 0) close(tcp_peer_fd_);
-        if (tcp_listen_fd_ >= 0) close(tcp_listen_fd_);
+        close_sock(tcp_peer_fd_);
+        close_sock(tcp_listen_fd_);
+#ifdef _WIN32
+        if (tcp_wsa_started_) {
+            WSACleanup();
+            tcp_wsa_started_ = false;
+        }
+#endif
         return;
     }
 
+#ifdef SIM_HAS_MPI
     // Ensure all pending non-blocking sends complete before MPI_Finalize
     for (auto& pending : pending_sends_) {
         if (pending.request != MPI_REQUEST_NULL) {
@@ -71,6 +211,7 @@ MpiManager::~MpiManager() {
         MPI_Barrier(MPI_COMM_WORLD);
         MPI_Finalize();
     }
+#endif
 }
 
 void MpiManager::barrier() {
@@ -78,12 +219,19 @@ void MpiManager::barrier() {
         tcp_ensure_connected();
         return;
     }
+#ifdef SIM_HAS_MPI
     if (size_ > 1) {
         MPI_Barrier(MPI_COMM_WORLD);
     }
+#endif
 }
 
 void MpiManager::flush_completed_sends() {
+    if (tcp_mode_) {
+        tcp_flush_send_buf();
+        return;
+    }
+#ifdef SIM_HAS_MPI
     for (auto it = pending_sends_.begin(); it != pending_sends_.end();) {
         int completed = 0;
         MPI_Test(&it->request, &completed, MPI_STATUS_IGNORE);
@@ -93,6 +241,7 @@ void MpiManager::flush_completed_sends() {
             ++it;
         }
     }
+#endif
 }
 
 void MpiManager::post_isend(int dest_rank, MpiMessageTag tag, const void* data, size_t bytes) {
@@ -105,6 +254,7 @@ void MpiManager::post_isend(int dest_rank, MpiMessageTag tag, const void* data, 
         return;
     }
 
+#ifdef SIM_HAS_MPI
     flush_completed_sends();
 
     PendingSend& entry = pending_sends_.emplace_back();
@@ -113,6 +263,11 @@ void MpiManager::post_isend(int dest_rank, MpiMessageTag tag, const void* data, 
 
     MPI_Isend(entry.buffer.data(), static_cast<int>(bytes), MPI_BYTE, dest_rank, tag,
               MPI_COMM_WORLD, &entry.request);
+#else
+    (void)dest_rank;
+    (void)tag;
+    (void)data;
+#endif
 }
 
 void MpiManager::send_migration_request(int dest_rank, const DroneState& drone) {
@@ -187,6 +342,7 @@ void MpiManager::send_checkpoint_sync(int dest_rank, const CheckpointSyncPayload
     post_isend(dest_rank, TAG_CHECKPOINT_SYNC, &checkpoint, sizeof(CheckpointSyncPayload));
 }
 
+#ifdef SIM_HAS_MPI
 namespace {
 template <typename T>
 void recv_typed_batch(MPI_Status& probe_status, std::vector<T>& out) {
@@ -208,6 +364,7 @@ void recv_typed_batch(MPI_Status& probe_status, std::vector<T>& out) {
              probe_status.MPI_SOURCE, probe_status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 }
 }  // namespace
+#endif
 
 void MpiManager::poll_incoming_messages(std::vector<MigrationPayload>& incoming_migrations,
                                         std::vector<MigrationAckPayload>& incoming_acks,
@@ -220,12 +377,14 @@ void MpiManager::poll_incoming_messages(std::vector<MigrationPayload>& incoming_
                                         std::vector<CheckpointSyncPayload>* incoming_checkpoints) {
     if (size_ <= 1) return;
     if (tcp_mode_) {
+        tcp_flush_send_buf();
         tcp_poll_frames(incoming_migrations, incoming_acks, incoming_heartbeats,
                         incoming_observations, incoming_combat_events, incoming_task_announces,
                         incoming_task_bids, incoming_task_claims, incoming_checkpoints);
         return;
     }
 
+#ifdef SIM_HAS_MPI
     flush_completed_sends();
 
     int flag = 0;
@@ -316,6 +475,7 @@ void MpiManager::poll_incoming_messages(std::vector<MigrationPayload>& incoming_
             }
         }
     }
+#endif
 }
 
 bool MpiManager::init_tcp_transport(int* argc, char*** argv) {
@@ -339,6 +499,18 @@ bool MpiManager::init_tcp_transport(int* argc, char*** argv) {
     }
     if (!found_tcp) return false;
 
+#ifdef _WIN32
+    WSADATA wsa_data{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0) {
+        tcp_wsa_started_ = true;
+    } else {
+        std::cerr << "[TCP Init] WSAStartup failed\n";
+        return true;
+    }
+#else
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
+
     tcp_mode_ = true;
     rank_ = parsed_rank;
     size_ = 2;
@@ -357,19 +529,25 @@ bool MpiManager::init_tcp_transport(int* argc, char*** argv) {
     gethostname(hostbuf, sizeof(hostbuf));
     hostname_ = hostbuf;
 
-    tcp_listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
-    int opt = 1;
-    setsockopt(tcp_listen_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    tcp_listen_fd_ = from_native(socket(AF_INET, SOCK_STREAM, 0));
+    if (tcp_listen_fd_ != kInvalidSock) {
+        int opt = 1;
+        setsockopt(to_native(tcp_listen_fd_), SOL_SOCKET, SO_REUSEADDR,
+                   reinterpret_cast<const char*>(&opt), sizeof(opt));
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons(tcp_listen_port_);
-    if (bind(tcp_listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
-        listen(tcp_listen_fd_, 4) < 0) {
-        std::cerr << "[TCP Init] Failed to bind port " << tcp_listen_port_ << "\n";
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = INADDR_ANY;
+        addr.sin_port = htons(tcp_listen_port_);
+        if (bind(to_native(tcp_listen_fd_), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) !=
+                0 ||
+            listen(to_native(tcp_listen_fd_), 4) != 0) {
+            std::cerr << "[TCP Init] Failed to bind port " << tcp_listen_port_ << "\n";
+            close_sock(tcp_listen_fd_);
+        } else {
+            set_nonblocking(tcp_listen_fd_, true);
+        }
     }
-    fcntl(tcp_listen_fd_, F_SETFL, fcntl(tcp_listen_fd_, F_GETFL, 0) | O_NONBLOCK);
 
     std::cout << "[TCP Init] Rank " << rank_ << " / 2 on " << hostname_
               << " listening :" << tcp_listen_port_ << " -> peer " << tcp_peer_ip_ << ":"
@@ -377,58 +555,121 @@ bool MpiManager::init_tcp_transport(int* argc, char*** argv) {
     return true;
 }
 
+bool MpiManager::tcp_handshake(intptr_t fd) {
+    uint8_t out[12]{};
+    std::memcpy(out, "SIMTCP01", 8);
+    uint32_t hash = protocol_layout_hash();
+    std::memcpy(out + 8, &hash, 4);
+
+    if (!send_exact_blocking(fd, out, sizeof(out))) {
+        std::cerr << "[TCP Handshake] Failed to send handshake\n";
+        return false;
+    }
+    uint8_t in[12]{};
+    if (!recv_exact_with_timeout(fd, in, sizeof(in), 5000)) {
+        std::cerr << "[TCP Handshake] Timed out waiting for peer handshake\n";
+        return false;
+    }
+    if (std::memcmp(in, "SIMTCP01", 8) != 0) {
+        std::cerr << "[TCP Handshake] Invalid protocol magic from peer\n";
+        return false;
+    }
+    uint32_t peer_hash = 0;
+    std::memcpy(&peer_hash, in + 8, 4);
+    if (peer_hash != hash) {
+        std::cerr << "[TCP Handshake] Protocol layout mismatch (local=" << hash
+                  << ", peer=" << peer_hash << "). Rebuild both PCs from the same version.\n";
+        return false;
+    }
+    return true;
+}
+
 void MpiManager::tcp_ensure_connected() {
-    if (tcp_peer_fd_ >= 0) return;
+    if (tcp_peer_fd_ != kInvalidSock) return;
 
     // Wait up to 30 seconds for peer connection during startup
-    for (int attempt = 0; attempt < 150 && tcp_peer_fd_ < 0; ++attempt) {
-        if (tcp_listen_fd_ >= 0) {
-            int accepted = accept(tcp_listen_fd_, nullptr, nullptr);
-            if (accepted >= 0) {
-                tcp_peer_fd_ = accepted;
-                break;
+    for (int attempt = 0; attempt < 150 && tcp_peer_fd_ == kInvalidSock; ++attempt) {
+        if (tcp_listen_fd_ != kInvalidSock) {
+            intptr_t accepted = from_native(accept(to_native(tcp_listen_fd_), nullptr, nullptr));
+            if (accepted != kInvalidSock) {
+                set_nonblocking(accepted, false);
+                if (tcp_handshake(accepted)) {
+                    tcp_peer_fd_ = accepted;
+                    break;
+                }
+                close_sock(accepted);
             }
         }
         if (rank_ == 0 && !tcp_peer_ip_.empty()) {
-            int s = socket(AF_INET, SOCK_STREAM, 0);
-            if (s >= 0) {
+            intptr_t s = from_native(socket(AF_INET, SOCK_STREAM, 0));
+            if (s != kInvalidSock) {
                 sockaddr_in peer_addr{};
                 peer_addr.sin_family = AF_INET;
                 peer_addr.sin_port = htons(tcp_peer_port_);
                 if (inet_pton(AF_INET, tcp_peer_ip_.c_str(), &peer_addr.sin_addr) == 1 &&
-                    connect(s, reinterpret_cast<sockaddr*>(&peer_addr), sizeof(peer_addr)) == 0) {
+                    connect_with_timeout(s, peer_addr, 500) && tcp_handshake(s)) {
                     tcp_peer_fd_ = s;
                     break;
                 }
-                close(s);
+                close_sock(s);
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
-    if (tcp_peer_fd_ >= 0) {
+    if (tcp_peer_fd_ != kInvalidSock) {
         int flag = 1;
-        setsockopt(tcp_peer_fd_, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
-        fcntl(tcp_peer_fd_, F_SETFL, fcntl(tcp_peer_fd_, F_GETFL, 0) | O_NONBLOCK);
-        std::cout << "[TCP Connected] Rank " << rank_ << " linked with peer!\n";
+        setsockopt(to_native(tcp_peer_fd_), IPPROTO_TCP, TCP_NODELAY,
+                   reinterpret_cast<const char*>(&flag), sizeof(flag));
+        set_nonblocking(tcp_peer_fd_, true);
+        std::cout << "[TCP Connected] Rank " << rank_ << " linked with peer (handshake OK)!\n";
+    }
+}
+
+void MpiManager::tcp_flush_send_buf() {
+    if (tcp_peer_fd_ == kInvalidSock || tcp_send_buf_.empty()) return;
+    size_t sent = 0;
+    while (sent < tcp_send_buf_.size()) {
+        int chunk = static_cast<int>(std::min<size_t>(tcp_send_buf_.size() - sent, 65536));
+        int n = static_cast<int>(
+            send(to_native(tcp_peer_fd_),
+                 reinterpret_cast<const char*>(tcp_send_buf_.data() + sent), chunk, MSG_NOSIGNAL));
+        if (n > 0) {
+            sent += static_cast<size_t>(n);
+        } else if (n < 0 && last_err_would_block()) {
+            break;
+        } else {
+            close_sock(tcp_peer_fd_);
+            tcp_send_buf_.clear();
+            return;
+        }
+    }
+    if (sent > 0) {
+        tcp_send_buf_.erase(tcp_send_buf_.begin(),
+                            tcp_send_buf_.begin() + static_cast<std::ptrdiff_t>(sent));
     }
 }
 
 void MpiManager::tcp_send_frame(int32_t tag, const void* data, size_t bytes) {
-    if (tcp_peer_fd_ < 0) return;
-    uint32_t len = static_cast<uint32_t>(bytes);
-    uint8_t hdr[8];
-    std::memcpy(hdr, &tag, 4);
-    std::memcpy(hdr + 4, &len, 4);
-
-    ssize_t s1 = send(tcp_peer_fd_, hdr, 8, MSG_NOSIGNAL);
-    ssize_t s2 = send(tcp_peer_fd_, data, len, MSG_NOSIGNAL);
-    if (s1 < 0 || s2 < 0) {
-        if (errno != EAGAIN && errno != EWOULDBLOCK) {
-            close(tcp_peer_fd_);
-            tcp_peer_fd_ = -1;
+    if (tcp_peer_fd_ == kInvalidSock) return;
+    // Cap queued outbound bytes (~4 MB) so a stalled link cannot exhaust RAM
+    constexpr size_t kMaxSendQueue = 4 * 1024 * 1024;
+    if (tcp_send_buf_.size() + 8 + bytes > kMaxSendQueue) {
+        tcp_flush_send_buf();
+        if (tcp_peer_fd_ == kInvalidSock || tcp_send_buf_.size() + 8 + bytes > kMaxSendQueue) {
+            return;
         }
     }
+
+    uint32_t len = static_cast<uint32_t>(bytes);
+    size_t old_sz = tcp_send_buf_.size();
+    tcp_send_buf_.resize(old_sz + 8 + bytes);
+    std::memcpy(tcp_send_buf_.data() + old_sz, &tag, 4);
+    std::memcpy(tcp_send_buf_.data() + old_sz + 4, &len, 4);
+    if (bytes > 0) {
+        std::memcpy(tcp_send_buf_.data() + old_sz + 8, data, bytes);
+    }
+    tcp_flush_send_buf();
 }
 
 namespace {
@@ -452,14 +693,21 @@ void MpiManager::tcp_poll_frames(std::vector<MigrationPayload>& incoming_migrati
                                  std::vector<TaskBidPayload>* incoming_task_bids,
                                  std::vector<TaskClaimPayload>* incoming_task_claims,
                                  std::vector<CheckpointSyncPayload>* incoming_checkpoints) {
-    if (tcp_peer_fd_ < 0) return;
+    if (tcp_peer_fd_ == kInvalidSock) return;
 
     uint8_t tmp[65536];
     while (true) {
-        ssize_t n = recv(tcp_peer_fd_, tmp, sizeof(tmp), 0);
+        int n = static_cast<int>(
+            recv(to_native(tcp_peer_fd_), reinterpret_cast<char*>(tmp), sizeof(tmp), 0));
         if (n > 0) {
             tcp_recv_buf_.insert(tcp_recv_buf_.end(), tmp, tmp + n);
+        } else if (n == 0) {
+            close_sock(tcp_peer_fd_);
+            break;
         } else {
+            if (!last_err_would_block()) {
+                close_sock(tcp_peer_fd_);
+            }
             break;
         }
     }
@@ -470,6 +718,12 @@ void MpiManager::tcp_poll_frames(std::vector<MigrationPayload>& incoming_migrati
         uint32_t len = 0;
         std::memcpy(&tag, tcp_recv_buf_.data() + offset, 4);
         std::memcpy(&len, tcp_recv_buf_.data() + offset + 4, 4);
+        // Sanity check frame size against corrupted stream
+        if (len > 4 * 1024 * 1024) {
+            close_sock(tcp_peer_fd_);
+            tcp_recv_buf_.clear();
+            return;
+        }
         if (tcp_recv_buf_.size() - offset < 8 + static_cast<size_t>(len)) {
             break;
         }

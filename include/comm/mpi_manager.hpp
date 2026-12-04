@@ -3,7 +3,9 @@
 #include "comm/protocol.hpp"
 #include <cstdint>
 #include <list>
+#ifdef SIM_HAS_MPI
 #include <mpi.h>
+#endif
 #include <string>
 #include <vector>
 
@@ -22,9 +24,14 @@ public:
     int get_size() const { return size_; }
     int get_peer_rank() const { return (rank_ == 0) ? 1 : 0; }
     const std::string& get_hostname() const { return hostname_; }
+    bool is_tcp_mode() const { return tcp_mode_; }
+#ifdef SIM_HAS_MPI
     size_t get_pending_send_count() const { return pending_sends_.size(); }
+#else
+    size_t get_pending_send_count() const { return tcp_send_buf_.size(); }
+#endif
 
-    // Non-blocking send methods (MPI_Isend)
+    // Non-blocking send methods (MPI_Isend or direct TCP frame)
     void send_migration_request(int dest_rank, const DroneState& drone);
     void send_migration_batch(int dest_rank, const std::vector<DroneState>& drones);
     void send_migration_ack(int dest_rank, int drone_id, uint32_t seq, bool accepted);
@@ -37,10 +44,10 @@ public:
     void send_task_claim(int dest_rank, const TaskClaimPayload& claim);
     void send_checkpoint_sync(int dest_rank, const CheckpointSyncPayload& checkpoint);
 
-    // Reclaim completed non-blocking send buffers
+    // Reclaim completed non-blocking send buffers / flush TCP send queue
     void flush_completed_sends();
 
-    // Non-blocking poll for incoming MPI messages (supports single & batched payloads)
+    // Non-blocking poll for incoming messages (supports single & batched payloads)
     void poll_incoming_messages(
         std::vector<MigrationPayload>& incoming_migrations,
         std::vector<MigrationAckPayload>& incoming_acks,
@@ -57,15 +64,20 @@ public:
     void barrier();
 
 private:
+#ifdef SIM_HAS_MPI
     struct PendingSend {
         MPI_Request request{MPI_REQUEST_NULL};
         std::vector<uint8_t> buffer;
     };
+    std::list<PendingSend> pending_sends_;
+#endif
 
     void post_isend(int dest_rank, MpiMessageTag tag, const void* data, size_t bytes);
     bool init_tcp_transport(int* argc, char*** argv);
     void tcp_ensure_connected();
+    bool tcp_handshake(intptr_t fd);
     void tcp_send_frame(int32_t tag, const void* data, size_t bytes);
+    void tcp_flush_send_buf();
     void tcp_poll_frames(
         std::vector<MigrationPayload>& incoming_migrations,
         std::vector<MigrationAckPayload>& incoming_acks,
@@ -81,15 +93,16 @@ private:
     int rank_{0};
     int size_{1};
     std::string hostname_;
-    std::list<PendingSend> pending_sends_;
 
     // Direct TCP transport mode (--tcp --rank R --port P --peer IP:PORT)
     bool tcp_mode_{false};
-    int tcp_listen_fd_{-1};
-    int tcp_peer_fd_{-1};
+    bool tcp_wsa_started_{false};
+    intptr_t tcp_listen_fd_{-1};
+    intptr_t tcp_peer_fd_{-1};
     uint16_t tcp_listen_port_{9000};
     std::string tcp_peer_ip_;
     uint16_t tcp_peer_port_{9000};
+    std::vector<uint8_t> tcp_send_buf_;
     std::vector<uint8_t> tcp_recv_buf_;
 };
 

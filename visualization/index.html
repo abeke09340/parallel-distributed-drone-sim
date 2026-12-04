@@ -535,6 +535,226 @@
       border-radius: 2px;
       background: #6366f1;
     }
+
+    /* 2-PC Connection Wizard Modal */
+    .wizard-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(6, 10, 16, 0.78);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .wizard-backdrop.open { display: flex; }
+
+    .wizard-modal {
+      width: min(580px, 100%);
+      max-height: 92vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .wizard-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .wizard-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .wizard-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .wizard-choices {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .choice-card {
+      text-align: left;
+      background: var(--surface-elev);
+      border: 1.5px solid var(--line);
+      border-radius: 9px;
+      padding: 12px 13px;
+      color: var(--ink);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .choice-card:hover { border-color: var(--line-strong); }
+    .choice-card.active {
+      border-color: var(--sky);
+      background: rgba(56, 189, 248, 0.1);
+    }
+    .choice-card strong { font-size: 13.5px; color: #f8fafc; }
+    .choice-card span { font-size: 11.5px; color: var(--ink-muted); }
+
+    .wizard-section {
+      background: var(--canvas-bg);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .wizard-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .w-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .w-field label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .w-input, .w-select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .w-select { font-family: inherit; }
+
+    .ip-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: rgba(59, 130, 246, 0.1);
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      font-size: 12px;
+    }
+    .ip-banner code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      color: #93c5fd;
+    }
+
+    .wizard-status {
+      padding: 9px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      border: 1px solid var(--line);
+      background: var(--surface-elev);
+      color: var(--ink-muted);
+      display: none;
+    }
+    .wizard-status.show { display: block; }
+    .wizard-status.ok {
+      border-color: rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.12);
+      color: #a7f3d0;
+    }
+    .wizard-status.err {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fecaca;
+    }
+    .wizard-status.info {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.12);
+      color: #bae6fd;
+    }
+
+    .checklist-box {
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      background: rgba(245, 158, 11, 0.08);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+      color: #fde68a;
+    }
+    .checklist-box summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: #fcd34d;
+    }
+    .checklist-box ul {
+      margin: 8px 0 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: var(--ink);
+    }
+    .checklist-box code {
+      display: block;
+      margin-top: 4px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: var(--canvas-bg);
+      border: 1px solid var(--line);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #7dd3fc;
+      word-break: break-all;
+      user-select: all;
+    }
+
+    .wizard-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn-primary {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 7px;
+      border: 1px solid #0284c7;
+      background: #0ea5e9;
+      color: #082f49;
+      font-weight: 700;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn-primary:hover { background: #38bdf8; }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-secondary {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-elev);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { border-color: var(--sky); }
   </style>
 </head>
 <body>
@@ -602,6 +822,7 @@
         <button class="tool-btn" onclick="focusBoundary()" title="Move camera to the X = 25 km border to watch drones transfer between Node 0 and Node 1">Focus border</button>
         <button class="tool-btn" id="tourBtn" onclick="toggleTour()" title="Automatically tour the 4 core features: full sectors, MPI migration, combat and evade, and sensor fusion">Guided tour</button>
         <button class="tool-btn" id="pauseBtn" onclick="togglePause()" title="Freeze or resume the display so you can inspect events and explain them">Pause</button>
+        <button class="tool-btn" id="connectWizardBtn" onclick="openConnectWizard()" title="Connect 2 PCs over LAN (Windows / macOS) or start local simulation" style="border-color:var(--sky);color:#bae6fd">Connect 2 PCs</button>
       </div>
 
       <div class="tour-banner" id="tourBanner" role="status" aria-live="polite">
@@ -688,6 +909,101 @@
     <span class="key-item"><span class="key-swatch fusion"></span>Sensor fusion (A + B scans)</span>
     <span class="key-item"><span style="color:#94a3b8;font-weight:700">&times;</span>Disabled drone (0 HP)</span>
   </footer>
+
+  <!-- 2-PC LAN & Local Startup Connection Wizard -->
+  <div class="wizard-backdrop" id="connectWizard" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
+    <div class="wizard-modal">
+      <div class="wizard-head">
+        <div>
+          <div class="wizard-title" id="wizardTitle">Do you want to connect two PCs?</div>
+          <div class="wizard-sub" id="wizardSubtitle">Run locally on 1 PC or link 2 PCs over the same Wi-Fi / LAN (Windows &harr; Windows or macOS &harr; Windows).</div>
+        </div>
+        <button class="btn-secondary" style="height:28px;padding:0 10px" onclick="closeConnectWizard()" aria-label="Close setup wizard">&times;</button>
+      </div>
+
+      <div class="wizard-choices">
+        <button type="button" class="choice-card" id="choiceLocal" onclick="setWizardMode('local')">
+          <strong>1 PC (Local)</strong>
+          <span>Launch Node 0 &amp; Node 1 on this computer right now.</span>
+        </button>
+        <button type="button" class="choice-card active" id="choiceLan" onclick="setWizardMode('lan')">
+          <strong>2 PCs (Connect over LAN)</strong>
+          <span>PC 1 runs West Sector (Node 0), PC 2 runs East Sector (Node 1).</span>
+        </button>
+      </div>
+
+      <!-- 2-PC LAN Form -->
+      <div class="wizard-section" id="wizardLanForm">
+        <div class="ip-banner">
+          <div>
+            <span style="color:var(--ink-muted)">This PC&apos;s LAN IP:</span>
+            <code id="wMyIp">detecting...</code>
+            <span id="wMyOsBadge" style="color:var(--ink-muted);margin-left:6px"></span>
+          </div>
+          <button type="button" class="btn-secondary" style="height:26px;padding:0 8px;font-size:11px" onclick="copyMyIp()">Copy IP</button>
+        </div>
+
+        <div style="font-size:11.5px;color:var(--ink-muted)">
+          1. Connect both PCs to the same Wi-Fi/LAN &amp; open the launcher on PC 2.<br />
+          2. Choose both operating systems and enter PC 2&apos;s IP below &mdash; this PC will ping and start both nodes automatically.
+        </div>
+
+        <div class="wizard-row">
+          <div class="w-field">
+            <label for="wLocalOs">PC 1 OS (This PC)</label>
+            <select class="w-select" id="wLocalOs" onchange="renderOsChecklist()">
+              <option value="windows">Windows</option>
+              <option value="macos">macOS</option>
+              <option value="linux">Linux</option>
+            </select>
+          </div>
+          <div class="w-field">
+            <label for="wPeerOs">PC 2 OS (Second PC)</label>
+            <select class="w-select" id="wPeerOs" onchange="renderOsChecklist()">
+              <option value="windows">Windows</option>
+              <option value="macos">macOS</option>
+              <option value="linux">Linux</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="wizard-row">
+          <div class="w-field">
+            <label for="wPeerIp">PC 2 IP Address</label>
+            <input class="w-input" id="wPeerIp" type="text" placeholder="e.g. 192.168.1.42" />
+          </div>
+          <div class="w-field">
+            <label for="wDrones">Drones per PC</label>
+            <input class="w-input" id="wDrones" type="number" min="20" max="2000" value="500" />
+          </div>
+        </div>
+
+        <details class="checklist-box" id="wChecklistBox">
+          <summary id="wChecklistTitle">Required settings if auto-connect fails</summary>
+          <ul id="wChecklistList"></ul>
+        </details>
+      </div>
+
+      <!-- 1-PC Local Form -->
+      <div class="wizard-section" id="wizardLocalForm" style="display:none">
+        <div style="font-size:12px;color:var(--ink-muted)">
+          Starts both Node 0 (West Sector) and Node 1 (East Sector) locally on this PC (MPI if installed, otherwise direct TCP loopback).
+        </div>
+        <div class="w-field" style="max-width:200px">
+          <label for="wLocalDrones">Drones per Node</label>
+          <input class="w-input" id="wLocalDrones" type="number" min="20" max="2000" value="500" />
+        </div>
+      </div>
+
+      <div class="wizard-status" id="wStatus" role="status" aria-live="polite"></div>
+
+      <div class="wizard-actions">
+        <button type="button" class="btn-secondary" id="wStopBtn" style="display:none;margin-right:auto;border-color:rgba(239,68,68,0.5);color:#fca5a5" onclick="stopManagedSim()">Stop Simulation</button>
+        <button type="button" class="btn-secondary" id="wProbeBtn" onclick="probePeerPc()">1. Ping &amp; Test Connection</button>
+        <button type="button" class="btn-primary" id="wLaunchBtn" onclick="launchFromWizard()">2. Connect &amp; Launch Both PCs</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     const WORLD_W = 50000;
@@ -2084,6 +2400,313 @@
 
     syncZoomUI();
     requestAnimationFrame(render);
+
+    // =========================================================================
+    // 2-PC LAN & Local Launcher Wizard (talks to scripts/launcher.py on same origin)
+    // =========================================================================
+    let launcherAvailable = false;
+    let launcherInfo = null;
+    let wizardMode = 'lan';
+
+    function setNodeHosts(h0, h1) {
+      nodeHosts[0] = h0 || 'localhost';
+      nodeHosts[1] = h1 || 'localhost';
+      localStorage.setItem('sim_host_0', nodeHosts[0]);
+      localStorage.setItem('sim_host_1', nodeHosts[1]);
+      const i0 = document.getElementById('host0Input');
+      const i1 = document.getElementById('host1Input');
+      if (i0) i0.value = nodeHosts[0];
+      if (i1) i1.value = nodeHosts[1];
+    }
+
+    function setWizardStatus(kind, text) {
+      const el = document.getElementById('wStatus');
+      if (!el) return;
+      if (!text) {
+        el.className = 'wizard-status';
+        el.textContent = '';
+        return;
+      }
+      el.className = `wizard-status show ${kind}`;
+      el.textContent = text;
+    }
+
+    function buildStaticChecklist(osA, osB) {
+      const pair = new Set([osA, osB]);
+      const items = [
+        { text: 'Same Wi-Fi / LAN without Client (AP) Isolation. Phone hotspots often block PC-to-PC traffic — use a Wi-Fi router or a Windows/macOS hotspot.' },
+        { text: 'Run start.bat (Windows) or start.command (macOS) on PC 2 first so its launcher listens on port 3000.' }
+      ];
+      if (pair.has('windows')) {
+        items.push({
+          text: 'Windows: set Wi-Fi profile to Private (not Public) and open TCP ports 3000, 8080, 8081, 9000 in Windows Defender Firewall (PowerShell as Admin):',
+          code: 'New-NetFirewallRule -DisplayName "DroneSwarmLAN" -Direction Inbound -Protocol TCP -LocalPort 3000,8080,8081,9000 -Action Allow'
+        });
+      }
+      if (pair.has('macos')) {
+        items.push({
+          text: 'macOS: enable Local Network access in System Settings -> Privacy & Security -> Local Network (for Terminal / Python).'
+        });
+        items.push({
+          text: 'macOS: if Firewall is enabled (System Settings -> Network -> Firewall), disable "Block all incoming connections" and allow Python & simulation_node.'
+        });
+      }
+      return items;
+    }
+
+    function renderOsChecklist(customStrings, forceOpen) {
+      const osA = document.getElementById('wLocalOs').value;
+      const osB = document.getElementById('wPeerOs').value;
+      const box = document.getElementById('wChecklistBox');
+      const title = document.getElementById('wChecklistTitle');
+      const list = document.getElementById('wChecklistList');
+      const label = (v) => v === 'macos' ? 'macOS' : v === 'windows' ? 'Windows' : 'Linux';
+      const isCross = osA !== osB;
+
+      title.textContent = isCross
+        ? `${label(osA)} <-> ${label(osB)} setup checklist (manual fix if auto-connect fails)`
+        : `${label(osA)} <-> ${label(osB)} setup checklist (if blocked by firewall/network)`;
+
+      list.innerHTML = '';
+      if (Array.isArray(customStrings) && customStrings.length > 0) {
+        for (const line of customStrings) {
+          const li = document.createElement('li');
+          if (line.includes('New-NetFirewallRule')) {
+            const idx = line.indexOf('New-NetFirewallRule');
+            li.textContent = line.slice(0, idx).trim();
+            const code = document.createElement('code');
+            code.textContent = line.slice(idx).trim();
+            li.appendChild(code);
+          } else {
+            li.textContent = line;
+          }
+          list.appendChild(li);
+        }
+      } else {
+        for (const item of buildStaticChecklist(osA, osB)) {
+          const li = document.createElement('li');
+          li.textContent = item.text;
+          if (item.code) {
+            const code = document.createElement('code');
+            code.textContent = item.code;
+            li.appendChild(code);
+          }
+          list.appendChild(li);
+        }
+      }
+      box.open = Boolean(forceOpen || isCross);
+    }
+
+    function setWizardMode(mode) {
+      wizardMode = mode;
+      document.getElementById('choiceLocal').classList.toggle('active', mode === 'local');
+      document.getElementById('choiceLan').classList.toggle('active', mode === 'lan');
+      document.getElementById('wizardLanForm').style.display = mode === 'lan' ? '' : 'none';
+      document.getElementById('wizardLocalForm').style.display = mode === 'local' ? '' : 'none';
+      document.getElementById('wProbeBtn').style.display = mode === 'lan' ? '' : 'none';
+      document.getElementById('wLaunchBtn').textContent = mode === 'lan'
+        ? '2. Connect & Launch Both PCs'
+        : 'Start Local Simulation';
+      setWizardStatus('', '');
+    }
+
+    function openConnectWizard() {
+      document.getElementById('connectWizard').classList.add('open');
+      renderOsChecklist(null, false);
+      refreshLauncherInfo();
+    }
+
+    function closeConnectWizard() {
+      document.getElementById('connectWizard').classList.remove('open');
+    }
+
+    function copyMyIp() {
+      const ip = document.getElementById('wMyIp').textContent.trim();
+      if (!ip || ip === 'detecting...') return;
+      navigator.clipboard?.writeText(ip).then(() => {
+        setWizardStatus('info', `Copied ${ip} — share this IP with the second PC.`);
+      }).catch(() => {});
+    }
+
+    async function refreshLauncherInfo() {
+      if (window.location.protocol === 'file:') {
+        launcherAvailable = false;
+        setWizardStatus('err', 'Opened as a static file. Start via start.command (macOS) or start.bat (Windows) to enable automatic 2-PC connection.');
+        return null;
+      }
+      try {
+        const res = await fetch('/api/info', { cache: 'no-store' });
+        if (!res.ok) throw new Error('no launcher');
+        const info = await res.json();
+        launcherAvailable = true;
+        launcherInfo = info;
+
+        document.getElementById('wMyIp').textContent = info.lan_ip || '127.0.0.1';
+        document.getElementById('wMyOsBadge').textContent = `(${info.os_label})`;
+        const localSel = document.getElementById('wLocalOs');
+        if (localSel && info.os) localSel.value = info.os;
+        const peerSel = document.getElementById('wPeerOs');
+        if (peerSel && !localStorage.getItem('sim_peer_os')) {
+          peerSel.value = info.os === 'macos' ? 'windows' : 'macos';
+        }
+        const stopBtn = document.getElementById('wStopBtn');
+        if (stopBtn) stopBtn.style.display = info.running ? '' : 'none';
+
+        if (info.running && info.mode === 'lan' && info.peer_ip) {
+          if (info.rank === 0) setNodeHosts('localhost', info.peer_ip);
+          else if (info.rank === 1) setNodeHosts(info.peer_ip, 'localhost');
+        }
+        renderOsChecklist(null, false);
+        return info;
+      } catch (_) {
+        launcherAvailable = false;
+        return null;
+      }
+    }
+
+    async function probePeerPc() {
+      if (!launcherAvailable) {
+        setWizardStatus('err', 'Launcher backend is not running. Start via start.command (Mac) or start.bat (Windows).');
+        return false;
+      }
+      const peerIp = document.getElementById('wPeerIp').value.trim();
+      if (!peerIp) {
+        setWizardStatus('err', 'Enter the IP address of PC 2 first.');
+        return false;
+      }
+      localStorage.setItem('sim_peer_ip', peerIp);
+      localStorage.setItem('sim_peer_os', document.getElementById('wPeerOs').value);
+      setWizardStatus('info', `Pinging ${peerIp} and checking launcher...`);
+
+      try {
+        const res = await fetch('/api/probe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            peer_ip: peerIp,
+            local_os: document.getElementById('wLocalOs').value,
+            peer_os: document.getElementById('wPeerOs').value
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.peer_info && data.peer_info.os) {
+            document.getElementById('wPeerOs').value = data.peer_info.os;
+          }
+          setWizardStatus('ok', data.message);
+          renderOsChecklist(null, false);
+          return true;
+        }
+        setWizardStatus('err', data.message || data.error || 'Peer PC is unreachable.');
+        renderOsChecklist(data.checklist || null, true);
+        return false;
+      } catch (err) {
+        setWizardStatus('err', `Probe failed: ${err.message}`);
+        return false;
+      }
+    }
+
+    async function launchFromWizard() {
+      if (!launcherAvailable) {
+        setWizardStatus('err', 'Launcher backend is not running. Start via start.command (Mac) or start.bat (Windows).');
+        return;
+      }
+      const btn = document.getElementById('wLaunchBtn');
+      btn.disabled = true;
+      try {
+        if (wizardMode === 'local') {
+          const drones = parseInt(document.getElementById('wLocalDrones').value, 10) || 500;
+          setWizardStatus('info', 'Building (if needed) and starting local 2-node simulation...');
+          const res = await fetch('/api/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'local', drones })
+          });
+          const data = await res.json();
+          if (!data.ok) {
+            setWizardStatus('err', data.error || 'Failed to start local simulation.');
+            return;
+          }
+          setNodeHosts('localhost', 'localhost');
+          demoMode = false;
+          setWizardStatus('ok', `Started locally (${data.transport.toUpperCase()}).`);
+          setTimeout(() => { closeConnectWizard(); refreshLauncherInfo(); }, 500);
+          return;
+        }
+
+        const peerIp = document.getElementById('wPeerIp').value.trim();
+        if (!peerIp) {
+          setWizardStatus('err', 'Enter PC 2 IP address first.');
+          return;
+        }
+        localStorage.setItem('sim_peer_ip', peerIp);
+        localStorage.setItem('sim_peer_os', document.getElementById('wPeerOs').value);
+
+        const drones = parseInt(document.getElementById('wDrones').value, 10) || 500;
+        setWizardStatus('info', `Connecting to ${peerIp} and launching Node 0 (this PC) + Node 1 (${peerIp})...`);
+        const res = await fetch('/api/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'lan',
+            role: 'host',
+            peer_ip: peerIp,
+            local_ip: launcherInfo?.lan_ip || '',
+            drones,
+            remote_start: true
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          setWizardStatus('err', data.error || 'Failed to launch 2-PC simulation.');
+          renderOsChecklist(null, true);
+          return;
+        }
+        setNodeHosts(data.host0 || 'localhost', data.host1 || peerIp);
+        demoMode = false;
+        setWizardStatus('ok', `Linked! Node 0 (this PC) <-> Node 1 (${peerIp}). Loading live airspace...`);
+        setTimeout(() => { closeConnectWizard(); refreshLauncherInfo(); }, 700);
+      } catch (err) {
+        setWizardStatus('err', `Launch error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function stopManagedSim() {
+      if (!launcherAvailable) return;
+      const peerIp = (launcherInfo && launcherInfo.mode === 'lan') ? launcherInfo.peer_ip : '';
+      await fetch('/api/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ peer_ip: peerIp })
+      }).catch(() => {});
+      setWizardStatus('info', 'Simulation stopped.');
+      refreshLauncherInfo();
+    }
+
+    // Restore remembered peer settings & auto-open wizard on localhost when idle
+    (async () => {
+      const savedIp = localStorage.getItem('sim_peer_ip');
+      const savedPeerOs = localStorage.getItem('sim_peer_os');
+      if (savedIp) document.getElementById('wPeerIp').value = savedIp;
+      if (savedPeerOs) document.getElementById('wPeerOs').value = savedPeerOs;
+      const info = await refreshLauncherInfo();
+      if (info && !info.running) {
+        openConnectWizard();
+      }
+      // If PC 1 starts this PC remotely as Peer (Rank 1), auto-sync hosts and close wizard
+      setInterval(async () => {
+        if (!launcherAvailable) return;
+        const modal = document.getElementById('connectWizard');
+        if (!modal || !modal.classList.contains('open')) return;
+        const latest = await refreshLauncherInfo();
+        if (latest && latest.running && latest.mode === 'lan') {
+          demoMode = false;
+          closeConnectWizard();
+        }
+      }, 2500);
+    })();
   </script>
 </body>
 </html>

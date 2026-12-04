@@ -113,4 +113,37 @@ static_assert(std::is_trivially_copyable_v<TaskBidPayload>,
 static_assert(std::is_trivially_copyable_v<TaskClaimPayload>,
               "TaskClaimPayload must be trivially copyable for MPI");
 
+// Cross-OS (macOS AppleClang ARM64 <-> Windows MSVC x64) ABI layout checks
+static_assert(sizeof(DroneState) == 76, "DroneState wire size mismatch");
+static_assert(sizeof(TargetEntity) == 32, "TargetEntity wire size mismatch");
+static_assert(sizeof(SensorObservation) == 36, "SensorObservation wire size mismatch");
+static_assert(sizeof(MigrationAckPayload) == 20, "MigrationAckPayload wire size mismatch");
+static_assert(sizeof(HeartbeatPayload) == 24, "HeartbeatPayload wire size mismatch");
+static_assert(sizeof(CombatEventPayload) == 24, "CombatEventPayload wire size mismatch");
+static_assert(sizeof(TaskAuctionPayload) == 36, "TaskAuctionPayload wire size mismatch");
+static_assert(sizeof(TaskBidPayload) == 24, "TaskBidPayload wire size mismatch");
+static_assert(sizeof(TaskClaimPayload) == 32, "TaskClaimPayload wire size mismatch");
+static_assert(sizeof(CheckpointSyncPayload) == 1748, "CheckpointSyncPayload wire size mismatch");
+
+// Compact fingerprint exchanged during TCP handshake to catch build/ABI mismatches immediately
+constexpr uint32_t protocol_layout_hash() {
+    uint32_t h = 2166136261u;
+    const uint32_t sizes[] = {
+        static_cast<uint32_t>(sizeof(DroneState)),
+        static_cast<uint32_t>(sizeof(TargetEntity)),
+        static_cast<uint32_t>(sizeof(SensorObservation)),
+        static_cast<uint32_t>(sizeof(MigrationAckPayload)),
+        static_cast<uint32_t>(sizeof(HeartbeatPayload)),
+        static_cast<uint32_t>(sizeof(CombatEventPayload)),
+        static_cast<uint32_t>(sizeof(TaskAuctionPayload)),
+        static_cast<uint32_t>(sizeof(TaskBidPayload)),
+        static_cast<uint32_t>(sizeof(TaskClaimPayload)),
+        static_cast<uint32_t>(sizeof(CheckpointSyncPayload)),
+    };
+    for (uint32_t v : sizes) {
+        h = (h ^ v) * 16777619u;
+    }
+    return h;
+}
+
 }  // namespace sim
