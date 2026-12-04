@@ -1,21 +1,23 @@
-#include "comm/mpi_manager.hpp"
-#include "core/config.hpp"
-#include "simulation/engine.hpp"
-#include "migration/migration_manager.hpp"
-#include "fusion/sensor_fusion.hpp"
-#include "task_allocation/task_coordinator.hpp"
-#include "fault_tolerance/fault_manager.hpp"
-#include "visualization/bridge.hpp"
+#include <omp.h>
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
-#include <omp.h>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "comm/mpi_manager.hpp"
+#include "core/config.hpp"
+#include "fault_tolerance/fault_manager.hpp"
+#include "fusion/sensor_fusion.hpp"
+#include "migration/migration_manager.hpp"
+#include "simulation/engine.hpp"
+#include "task_allocation/task_coordinator.hpp"
+#include "visualization/bridge.hpp"
 
 namespace {
 std::atomic<bool> g_stop_requested{false};
@@ -49,7 +51,7 @@ int main(int argc, char** argv) {
 
     int total_steps = 0;  // 0 = continuous live mode until Ctrl+C
     int drones_per_node = config.drones_per_node;
-    int pace_ms = 50;     // 20 Hz real-time pacing
+    int pace_ms = 50;  // 20 Hz real-time pacing
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -62,6 +64,11 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Balance OpenMP threads across local ranks when OMP_NUM_THREADS is not explicitly set
+    if (size > 1 && config.openmp_threads <= 0 && std::getenv("OMP_NUM_THREADS") == nullptr) {
+        omp_set_num_threads(std::max(1, omp_get_num_procs() / size));
+    }
+
     // 2. Display Startup Banner
     if (rank == 0) {
         std::cout << "==============================================================\n";
@@ -70,8 +77,9 @@ int main(int argc, char** argv) {
         std::cout << " Nodes / MPI Ranks: " << size << "\n";
         std::cout << " OpenMP Threads per node: " << omp_get_max_threads() << "\n";
         std::cout << " Drones per node: " << drones_per_node << "\n";
-        std::cout << " Mode: " << (total_steps == 0 ? "LIVE CONTINUOUS (Ctrl+C to stop)"
-                                                     : (std::to_string(total_steps) + " steps"))
+        std::cout << " Mode: "
+                  << (total_steps == 0 ? "LIVE CONTINUOUS (Ctrl+C to stop)"
+                                       : (std::to_string(total_steps) + " steps"))
                   << " | Pace: " << pace_ms << " ms/step\n";
         std::cout << "==============================================================\n";
     }
@@ -85,11 +93,10 @@ int main(int argc, char** argv) {
     // Seed shared simulated TargetEntity objects (hostile and non-hostile)
     std::vector<sim::TargetEntity> world_entities = {
         sim::TargetEntity{0, sim::Vector3{12500.0f, 12500.0f, 50.0f}, 100.0f, false, 200.0f, true},
-        sim::TargetEntity{1, sim::Vector3{24900.0f, 12600.0f, 50.0f}, 100.0f, true,  200.0f, true},
-        sim::TargetEntity{2, sim::Vector3{37500.0f, 12500.0f, 50.0f}, 100.0f, true,  200.0f, true},
-        sim::TargetEntity{3, sim::Vector3{14000.0f, 7000.0f,  50.0f}, 100.0f, true,  200.0f, true},
-        sim::TargetEntity{4, sim::Vector3{33000.0f, 18500.0f, 50.0f}, 100.0f, true,  200.0f, true}
-    };
+        sim::TargetEntity{1, sim::Vector3{24900.0f, 12600.0f, 50.0f}, 100.0f, true, 200.0f, true},
+        sim::TargetEntity{2, sim::Vector3{37500.0f, 12500.0f, 50.0f}, 100.0f, true, 200.0f, true},
+        sim::TargetEntity{3, sim::Vector3{14000.0f, 7000.0f, 50.0f}, 100.0f, true, 200.0f, true},
+        sim::TargetEntity{4, sim::Vector3{33000.0f, 18500.0f, 50.0f}, 100.0f, true, 200.0f, true}};
     engine.set_target_entities(world_entities);
     std::vector<int> dead_steps(world_entities.size(), 0);
     std::vector<uint32_t> target_wave(world_entities.size(), 1);
@@ -105,21 +112,26 @@ int main(int argc, char** argv) {
     // Inject an initial mission
     sim::Task mission;
     mission.task_id = (rank * 100) + 1;
-    mission.location = (rank == 0) ? sim::Vector3{20000.0f, 12000.0f, 80.0f} : sim::Vector3{30000.0f, 13000.0f, 80.0f};
+    mission.location = (rank == 0) ? sim::Vector3{20000.0f, 12000.0f, 80.0f}
+                                   : sim::Vector3{30000.0f, 13000.0f, 80.0f};
     mission.type = sim::TaskType::RECONNAISSANCE;
     task_coord.submit_task(mission);
 
-    std::cout << "[Node " << rank << "] Initialized "
-              << engine.get_drones().size() << " drones in bounds ["
-              << engine.get_bounds().min_x << ", " << engine.get_bounds().max_x << "]\n";
+    std::cout << "[Node " << rank << "] Initialized " << engine.get_drones().size()
+              << " drones in bounds [" << engine.get_bounds().min_x << ", "
+              << engine.get_bounds().max_x << "]\n";
 
     mpi.barrier();
 
     // 5. Main Simulation Loop
     auto start_time = std::chrono::high_resolution_clock::now();
     int executed_steps = 0;
+    size_t prev_mig_out = 0;
+    sim::NodeHealthState prev_peer_state = fault_mgr.get_peer_state();
 
-    for (int step = 1; !g_stop_requested.load() && (total_steps == 0 || step <= total_steps); ++step) {
+    for (int step = 1; !g_stop_requested.load() && (total_steps == 0 || step <= total_steps);
+         ++step) {
+        auto step_t0 = std::chrono::steady_clock::now();
         executed_steps = step;
         // Step A: Parallel update with OpenMP
         engine.step(config.delta_time);
@@ -127,21 +139,38 @@ int main(int argc, char** argv) {
         // Step B: Sensor observations, local combat events & local fusion
         auto local_obs = engine.collect_sensor_observations();
         fusion_mgr.add_observations(local_obs);
+        telemetry_bridge.record_observations(local_obs);
 
         auto local_damage = engine.collect_damage_events();
         for (const auto& dmg : local_damage) {
             if (dmg.hit) {
                 fusion_mgr.apply_damage_to_track(dmg.target_id, dmg.damage);
-                sim::CombatEventPayload evt{
-                    dmg.target_id, dmg.attacker_drone_id, dmg.source_rank,
-                    dmg.step, dmg.damage, dmg.hit
-                };
+                bool target_killed = false;
+                for (const auto& te : engine.get_target_entities()) {
+                    if (te.id == dmg.target_id && !te.alive) target_killed = true;
+                }
+                if (target_killed) {
+                    telemetry_bridge.record_event(
+                        static_cast<uint32_t>(step), "KILL",
+                        "Enemy #" + std::to_string(dmg.target_id) + " ELIMINATED by Drone #" +
+                            std::to_string(dmg.attacker_drone_id) + " (2/2 hits)");
+                } else {
+                    telemetry_bridge.record_event(
+                        static_cast<uint32_t>(step), "COMBAT",
+                        "Drone #" + std::to_string(dmg.attacker_drone_id) + " hit Enemy #" +
+                            std::to_string(dmg.target_id) + " (-50 HP)");
+                }
+                sim::CombatEventPayload evt{dmg.target_id,   dmg.attacker_drone_id,
+                                            dmg.source_rank, dmg.step,
+                                            dmg.damage,      dmg.hit};
                 mpi.send_combat_event(peer_rank, evt);
             }
         }
 
-        // Batch-broadcast observations to peer node via non-blocking MPI_Isend
-        mpi.send_sensor_observations_batch(peer_rank, local_obs);
+        // Batch-broadcast observations to peer node every 3 steps (~7 Hz) to keep MPI queue responsive
+        if (step % 3 == 0 && !local_obs.empty()) {
+            mpi.send_sensor_observations_batch(peer_rank, local_obs);
+        }
 
         // Step C: Detect boundary crossings and trigger outbound migrations
         migration_mgr.process_outbound_migrations();
@@ -153,6 +182,10 @@ int main(int argc, char** argv) {
         if (step % config.checkpoint_interval_steps == 0 && !fault_mgr.is_autonomous_mode()) {
             auto cp = fault_mgr.build_checkpoint(static_cast<uint32_t>(step), engine);
             mpi.send_checkpoint_sync(peer_rank, cp);
+            telemetry_bridge.record_event(
+                static_cast<uint32_t>(step), "CHECKPOINT",
+                "Checkpoint #" + std::to_string(fault_mgr.get_checkpoint_count()) +
+                    " saved & synced (Step " + std::to_string(step) + ")");
         }
 
         // Step E: Non-blocking MPI message polling
@@ -166,34 +199,43 @@ int main(int argc, char** argv) {
         std::vector<sim::TaskClaimPayload> incoming_claims;
         std::vector<sim::CheckpointSyncPayload> incoming_checkpoints;
 
-        mpi.poll_incoming_messages(
-            incoming_migrations,
-            incoming_acks,
-            incoming_heartbeats,
-            incoming_observations,
-            &incoming_combat,
-            &incoming_announces,
-            &incoming_bids,
-            &incoming_claims,
-            &incoming_checkpoints
-        );
+        mpi.poll_incoming_messages(incoming_migrations, incoming_acks, incoming_heartbeats,
+                                   incoming_observations, &incoming_combat, &incoming_announces,
+                                   &incoming_bids, &incoming_claims, &incoming_checkpoints);
 
         // Step F: Handle incoming MPI data
         if (!incoming_migrations.empty()) {
+            size_t before_in = migration_mgr.get_total_migrated_in();
             migration_mgr.handle_incoming_migrations(incoming_migrations);
+            if (migration_mgr.get_total_migrated_in() > before_in) {
+                const auto& st0 = incoming_migrations.front().drone_state;
+                telemetry_bridge.record_event(static_cast<uint32_t>(step), "MIGRATE",
+                                              "Accepted Drone #" + std::to_string(st0.id) +
+                                                  " (HP " +
+                                                  std::to_string(static_cast<int>(st0.hp)) +
+                                                  "%) from Node " + std::to_string(st0.owner_rank));
+            }
         }
         if (!incoming_acks.empty()) {
             migration_mgr.handle_incoming_acks(incoming_acks);
+            size_t now_out = migration_mgr.get_total_migrated_out();
+            if (now_out > prev_mig_out) {
+                telemetry_bridge.record_event(static_cast<uint32_t>(step), "ACK",
+                                              "ACK received -> purged " +
+                                                  std::to_string(now_out - prev_mig_out) +
+                                                  " migrated drone(s) (Zero Duplicates)");
+                prev_mig_out = now_out;
+            }
         }
         if (!incoming_observations.empty()) {
             fusion_mgr.add_observations(incoming_observations);
+            telemetry_bridge.record_observations(incoming_observations);
         }
         for (const auto& evt : incoming_combat) {
             if (evt.hit) {
-                sim::DamageEvent dmg{
-                    evt.target_id, evt.attacker_drone_id, evt.source_rank,
-                    evt.step, evt.damage, evt.hit
-                };
+                sim::DamageEvent dmg{evt.target_id,   evt.attacker_drone_id,
+                                     evt.source_rank, evt.step,
+                                     evt.damage,      evt.hit};
                 engine.apply_damage_event(dmg);
                 fusion_mgr.apply_damage_to_track(evt.target_id, evt.damage);
             }
@@ -206,9 +248,13 @@ int main(int argc, char** argv) {
         }
         if (fault_mgr.consume_reconnection_event()) {
             fault_mgr.reconcile_after_partition(engine, fusion_mgr);
+            telemetry_bridge.record_event(
+                static_cast<uint32_t>(step), "RECOVER",
+                "Peer Node " + std::to_string(peer_rank) + " reconnected -> Checkpoint reconciled");
         }
 
-        // Step G: Process tasks, force-ratio auctions, decay stale tracks, check timeouts & liveness
+        // Step G: Process tasks, force-ratio auctions, decay stale tracks, check timeouts &
+        // liveness
         task_coord.process_pending_tasks();
         task_coord.update_active_tasks(fusion_mgr);
         task_coord.evaluate_force_ratios(fusion_mgr);
@@ -228,8 +274,18 @@ int main(int argc, char** argv) {
         migration_mgr.check_timeouts(static_cast<uint32_t>(step));
         fault_mgr.check_liveness(step);
         migration_mgr.set_border_frozen(fault_mgr.is_autonomous_mode());
+        if (fault_mgr.get_peer_state() != prev_peer_state) {
+            prev_peer_state = fault_mgr.get_peer_state();
+            if (prev_peer_state == sim::NodeHealthState::FAILED ||
+                prev_peer_state == sim::NodeHealthState::PARTITIONED) {
+                telemetry_bridge.record_event(
+                    static_cast<uint32_t>(step), "FAULT",
+                    "Peer Node " + std::to_string(peer_rank) + " unreachable -> Border frozen");
+            }
+        }
 
-        // Deterministically respawn eliminated hostile targets at fresh coordinates after 60 steps (3s)
+        // Deterministically respawn eliminated hostile targets at fresh coordinates after 60 steps
+        // (3s)
         auto& entities = engine.get_mutable_target_entities();
         for (size_t i = 0; i < entities.size(); ++i) {
             if (!entities[i].alive && entities[i].is_hostile) {
@@ -247,9 +303,8 @@ int main(int argc, char** argv) {
         }
 
         // Throttled (15 FPS) non-blocking JSON telemetry snapshot
-        telemetry_bridge.publish_snapshot(
-            static_cast<uint32_t>(step), engine, fusion_mgr, migration_mgr, fault_mgr
-        );
+        telemetry_bridge.publish_snapshot(static_cast<uint32_t>(step), engine, fusion_mgr,
+                                          migration_mgr, fault_mgr);
 
         // Step H: Telemetry log every 30 steps
         if (step % 30 == 0 || (total_steps > 0 && step == total_steps)) {
@@ -257,13 +312,20 @@ int main(int argc, char** argv) {
                       << "Active Drones: " << engine.get_active_drone_count()
                       << " | Migrated Out: " << migration_mgr.get_total_migrated_out()
                       << " | Migrated In: " << migration_mgr.get_total_migrated_in()
-                      << " | Fused Tracks: " << fusion_mgr.get_track_count()
-                      << "\n";
+                      << " | Fused Tracks: " << fusion_mgr.get_track_count() << "\n";
         }
 
-        // Pace simulation to 20 Hz real-time (or configured --pace-ms)
+        // Pace simulation to 20 Hz real-time deadline while keeping MPI non-blocking sends
+        // progressing
         if (pace_ms > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(pace_ms));
+            auto deadline = step_t0 + std::chrono::milliseconds(pace_ms);
+            while (std::chrono::steady_clock::now() < deadline) {
+                mpi.flush_completed_sends();
+                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now());
+                if (rem.count() <= 0) break;
+                std::this_thread::sleep_for(std::min(rem, std::chrono::milliseconds(5)));
+            }
         }
     }
 

@@ -3,223 +3,770 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Distributed Drone Sim — Multi-Zoom Telemetry Visualizer</title>
+  <title>Distributed Drone Swarm — Airspace Visualizer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c1219'/%3E%3Cpath d='M16 5 L26 24 L16 20 L6 24 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #0b101b;
-      --panel: #121a2b;
-      --border: #23314d;
-      --text: #e2e8f0;
-      --muted: #8b9bb4;
-      --accent: #38bdf8;
-      --node0: #3b82f6;
-      --node1: #a855f7;
-      --ok: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      color-scheme: dark;
+      --canvas-bg: #0c1219;
+      --surface: #121b26;
+      --surface-elev: #182332;
+      --line: #243347;
+      --line-strong: #334863;
+      --ink: #edf2f7;
+      --ink-muted: #9eb0c6;
+      --sector-a: #3b82f6;
+      --sector-b: #10b981;
+      --amber: #f59e0b;
+      --crimson: #ef4444;
+      --sky: #38bdf8;
+      --violet: #a78bfa;
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
+
     body {
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--canvas-bg);
+      color: var(--ink);
       height: 100vh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
     }
-    header {
+
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--sky);
+      outline-offset: 2px;
+    }
+
+    /* Top Flight-Deck Header (single clean strip) */
+    .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 16px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-      gap: 12px;
+      gap: 16px;
+      padding: 10px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+      color: #f8fafc;
+    }
+
+    .brand-meta {
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    .title { font-weight: 700; font-size: 15px; letter-spacing: 0.3px; }
-    .subtitle { font-size: 12px; color: var(--muted); }
-    .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    button {
-      background: #1b2740;
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 5px 10px;
-      border-radius: 6px;
+
+    .node-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--surface-elev);
+      border: 1px solid var(--line);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .node-pill.sector-a { border-left: 3px solid var(--sector-a); }
+    .node-pill.sector-b { border-left: 3px solid var(--sector-b); }
+    .node-pill.checkpoint { border-left: 3px solid var(--violet); }
+    .node-pill.checkpoint.flash {
+      border-color: var(--violet);
+      background: rgba(167, 139, 250, 0.14);
+      transition: background 0.35s ease;
+    }
+
+    .pill-label {
+      font-size: 11px;
+      color: var(--ink-muted);
+      display: block;
+    }
+
+    .pill-value {
       font-size: 12px;
-      cursor: pointer;
-      transition: all 0.15s;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
-    button:hover { border-color: var(--accent); color: #fff; }
-    button.active {
-      background: var(--accent);
-      color: #06121e;
-      border-color: var(--accent);
-      font-weight: 700;
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
     }
-    .main-wrap {
+
+    .state-healthy { color: #4ade80; }
+    .state-healthy .status-dot { background: #22c55e; }
+    .state-autonomous { color: #fbbf24; }
+    .state-autonomous .status-dot { background: #f59e0b; }
+    .state-offline { color: #f87171; }
+    .state-offline .status-dot { background: #ef4444; }
+
+    /* Main Workspace: Airspace Canvas + Clean Inspector */
+    .workspace {
       flex: 1;
       display: flex;
       min-height: 0;
+      position: relative;
     }
-    canvas {
+
+    .map-stage {
       flex: 1;
+      position: relative;
+      min-width: 0;
+      background: var(--canvas-bg);
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
       display: block;
       cursor: grab;
-      background: radial-gradient(circle at 50% 50%, #0f172a 0%, #070b14 100%);
     }
     canvas:active { cursor: grabbing; }
-    aside {
-      width: 290px;
-      background: var(--panel);
-      border-left: 1px solid var(--border);
-      padding: 14px;
+
+    /* Floating Map Control Bar (minimal, self-explanatory) */
+    .map-toolbar {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+
+    .zoom-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(18, 27, 38, 0.92);
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      padding: 2px;
+      backdrop-filter: blur(8px);
+    }
+
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      color: var(--ink);
+      border: none;
+      border-radius: 6px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .icon-btn:hover { background: rgba(56, 189, 248, 0.14); color: #fff; }
+    .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    .zoom-select {
+      background: transparent;
+      color: var(--ink);
+      border: none;
+      border-left: 1px solid var(--line);
+      border-right: 1px solid var(--line);
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .zoom-select option {
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .tool-btn {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: rgba(18, 27, 38, 0.92);
+      border: 1px solid var(--line-strong);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(8px);
+      font-family: inherit;
+    }
+    .tool-btn:hover {
+      border-color: var(--sky);
+      background: rgba(24, 35, 50, 0.98);
+    }
+    .tool-btn.active {
+      background: var(--sky);
+      color: #06131f;
+      border-color: var(--sky);
+      font-weight: 650;
+    }
+    .tool-btn.tour-active {
+      background: var(--amber);
+      color: #1c1203;
+      border-color: var(--amber);
+      font-weight: 650;
+    }
+
+    /* Guided Tour Explainer Banner */
+    .tour-banner {
+      position: absolute;
+      top: 58px;
+      left: 14px;
+      max-width: 520px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(18, 27, 38, 0.94);
+      border: 1px solid var(--amber);
+      color: var(--ink);
+      display: none;
+      z-index: 10;
+      backdrop-filter: blur(8px);
+    }
+    .tour-banner.visible { display: block; }
+    .tour-banner-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: #fcd34d;
+      margin-bottom: 3px;
+    }
+    .tour-banner-desc {
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    /* Bottom-left Plain-English Focus Card (explains selected drone or active highlight) */
+    .focus-card {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      max-width: 390px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: rgba(18, 27, 38, 0.92);
+      border: 1px solid var(--line-strong);
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+    .focus-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 4px;
+    }
+    .focus-card-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: #f8fafc;
+    }
+    .focus-clear {
+      background: none;
+      border: none;
+      color: var(--ink-muted);
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    .focus-clear:hover { color: var(--ink); }
+    .focus-card-body {
+      font-size: 12px;
+      color: var(--ink-muted);
+      line-height: 1.45;
+    }
+
+    /* Right Inspector Panel (flat sections, zero overflow clutter) */
+    .inspector {
+      width: 310px;
+      background: var(--surface);
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      flex-shrink: 0;
+    }
+
+    .panel-section {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+
+    .panel-section.grow {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .section-title {
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--ink);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .section-hint {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--ink-muted);
+    }
+
+    .metric-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-box {
+      background: var(--canvas-bg);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-box .m-label {
+      font-size: 11px;
+      color: var(--ink-muted);
+      display: block;
+    }
+
+    .metric-box .m-val {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--ink);
+      margin-top: 2px;
+      display: block;
+    }
+
+    .metric-box .m-val.ok { color: #4ade80; }
+    .metric-box .m-val.warn { color: #fbbf24; }
+
+    /* Live Activity Feed (clickable to jump camera to event) */
+    .activity-list {
+      flex: 1;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      font-size: 12px;
+      gap: 6px;
+      padding-right: 2px;
     }
-    .card {
-      background: #0e1524;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
+
+    .activity-item {
+      width: 100%;
+      text-align: left;
+      background: var(--canvas-bg);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 7px 9px;
+      cursor: pointer;
+      color: var(--ink);
+      font-family: inherit;
     }
-    .card h3 {
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-      color: var(--muted);
-      margin-bottom: 8px;
+    .activity-item:hover {
+      border-color: var(--line-strong);
+      background: var(--surface-elev);
     }
-    .row { display: flex; justify-content: space-between; margin: 4px 0; }
-    .badge {
-      padding: 2px 7px;
-      border-radius: 999px;
-      font-weight: 600;
+    .activity-item.type-MIGRATE,
+    .activity-item.type-ACK { border-left-color: var(--amber); }
+    .activity-item.type-COMBAT,
+    .activity-item.type-KILL { border-left-color: var(--crimson); }
+    .activity-item.type-CHECKPOINT { border-left-color: var(--violet); }
+    .activity-item.type-FAULT { border-left-color: #f87171; }
+    .activity-item.type-RECOVER { border-left-color: var(--sector-b); }
+
+    .act-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       font-size: 11px;
+      color: var(--ink-muted);
+      margin-bottom: 2px;
+      font-variant-numeric: tabular-nums;
     }
-    .badge.HEALTHY { background: rgba(34,197,94,0.15); color: var(--ok); }
-    .badge.DEGRADED { background: rgba(245,158,11,0.18); color: var(--warn); }
-    .badge.FAILED, .badge.PARTITIONED { background: rgba(239,68,68,0.18); color: var(--danger); }
-    .badge.OFFLINE { background: rgba(139,155,180,0.18); color: var(--muted); }
-    .legend-item { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-    .host-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0; }
-    .host-input {
-      width: 150px;
-      background: #162136;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      padding: 4px 7px;
+
+    .act-tag {
+      font-weight: 650;
+      color: var(--ink);
+    }
+    .type-MIGRATE .act-tag, .type-ACK .act-tag { color: #fcd34d; }
+    .type-COMBAT .act-tag, .type-KILL .act-tag { color: #fca5a5; }
+    .type-CHECKPOINT .act-tag { color: #c4b5fd; }
+    .type-RECOVER .act-tag { color: #6ee7b7; }
+
+    .act-msg {
       font-size: 11.5px;
-      font-family: monospace;
+      color: var(--ink);
+      line-height: 1.35;
     }
-    .host-input:focus { outline: none; border-color: var(--accent); }
+
+    /* Collapsible Connection & Offline Demo Settings */
+    details.settings {
+      padding: 10px 16px;
+      flex-shrink: 0;
+    }
+    details.settings summary {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    details.settings summary:hover { color: var(--ink); }
+    .settings-body {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .host-field {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .host-field input {
+      width: 150px;
+      background: var(--canvas-bg);
+      color: var(--ink);
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .demo-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    /* Bottom Plain-English Map Key */
+    .legend-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 7px 16px;
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .key-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .key-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .key-swatch.ring {
+      background: transparent;
+      border: 2px solid var(--amber);
+    }
+    .key-swatch.fusion {
+      background: transparent;
+      border: 2px dashed var(--sky);
+    }
+    .key-swatch.hex {
+      border-radius: 2px;
+      background: #6366f1;
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <div class="title">Distributed Multi-Agent Drone Simulation — Tactical Visualizer</div>
-      <div class="subtitle" id="lodLabel">Zoom: 25% (50 km Strategic View — Points &amp; Boundary)</div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">Distributed Drone Swarm Visualizer</div>
+      <div class="brand-meta" id="engineMeta">Step 0 · 20 Hz simulation · OpenMP multi-core · 2 MPI nodes</div>
     </div>
-    <div class="controls">
-      <button onclick="setZoomIdx(0)" id="z0" class="active">25% (50km)</button>
-      <button onclick="setZoomIdx(1)" id="z1">50% (10km)</button>
-      <button onclick="setZoomIdx(2)" id="z2">75% (4km)</button>
-      <button onclick="setZoomIdx(3)" id="z3">100% (2km)</button>
-      <button onclick="setZoomIdx(4)" id="z4">125% (500m)</button>
-      <button onclick="setZoomIdx(5)" id="z5">150% (100m)</button>
-      <span style="width:10px"></span>
-      <button onclick="toggleAutoFocus()" id="autoBtn" class="active">Auto-Focus: ON</button>
-      <button onclick="focusNextDrone()">Next Drone</button>
-      <button onclick="focusBoundary()">Center X=25km</button>
-      <button onclick="toggleDemo()" id="demoBtn">Demo Mode: OFF</button>
+
+    <div class="status-strip">
+      <div class="node-pill sector-a" title="Node 0 computes West Sector A (0 to 25 km) using OpenMP threads">
+        <div>
+          <span class="pill-label">Node 0 · West Sector (0–25 km)</span>
+          <span class="pill-value state-offline" id="n0Status">
+            <span class="status-dot"></span><span>Connecting</span>
+          </span>
+        </div>
+        <div>
+          <span class="pill-label">Drones · Migrated</span>
+          <span class="pill-value" id="n0Stats">0 · 0 out / 0 in</span>
+        </div>
+      </div>
+
+      <div class="node-pill sector-b" title="Node 1 computes East Sector B (25 to 50 km) using OpenMP threads">
+        <div>
+          <span class="pill-label">Node 1 · East Sector (25–50 km)</span>
+          <span class="pill-value state-offline" id="n1Status">
+            <span class="status-dot"></span><span>Connecting</span>
+          </span>
+        </div>
+        <div>
+          <span class="pill-label">Drones · Migrated</span>
+          <span class="pill-value" id="n1Stats">0 · 0 out / 0 in</span>
+        </div>
+      </div>
+
+      <div class="node-pill checkpoint" id="cpCard" title="Automatic fault-tolerance state snapshot saved and synced between nodes every 50 steps">
+        <div>
+          <span class="pill-label" id="cpTitle">Checkpoint #0</span>
+          <span class="pill-value" id="cpSub">Waiting for first save</span>
+        </div>
+      </div>
     </div>
   </header>
 
-  <div class="main-wrap">
-    <canvas id="simCanvas" role="img" aria-label="Distributed Multi-Agent Drone Simulation Tactical Map"></canvas>
-    <aside>
-      <div class="card">
-        <h3>Wi-Fi / LAN Hosts</h3>
-        <div class="host-row">
-          <label for="host0Input">Node 0 (:8080)</label>
-          <input id="host0Input" class="host-input" type="text" value="localhost" placeholder="localhost / IP" />
+  <main class="workspace">
+    <section class="map-stage" aria-label="Interactive drone airspace map">
+      <canvas id="simCanvas" role="img" aria-label="Live distributed drone swarm airspace showing West Sector A, East Sector B, boundary migration, combat, and sensor fusion"></canvas>
+
+      <div class="map-toolbar">
+        <div class="zoom-group" role="group" aria-label="Map zoom controls">
+          <button class="icon-btn" id="zoomOutBtn" onclick="stepZoom(-1)" title="Zoom out to see a wider area of the 50 km airspace" aria-label="Zoom out">&minus;</button>
+          <select class="zoom-select" id="zoomSelect" onchange="onZoomDropdown(this.value)" title="Pick a map zoom level to switch between strategic overview and close-up combat detail" aria-label="Map zoom level">
+            <option value="0">25% — Full map (50 km)</option>
+            <option value="1">50% — Sector view (10 km)</option>
+            <option value="2">75% — Patrol view (4 km)</option>
+            <option value="3">100% — Combat view (2 km)</option>
+            <option value="4">125% — Close-up (500 m)</option>
+            <option value="5">150% — Macro inspection (100 m)</option>
+          </select>
+          <button class="icon-btn" id="zoomInBtn" onclick="stepZoom(1)" title="Zoom in closer to inspect individual quadcopters, HP bars, and sensor fusion" aria-label="Zoom in">+</button>
         </div>
-        <div class="host-row">
-          <label for="host1Input">Node 1 (:8081)</label>
-          <input id="host1Input" class="host-input" type="text" value="localhost" placeholder="friend IP" />
+
+        <button class="tool-btn" onclick="focusActiveCombat()" title="Move camera straight to an active combat zone to watch drones engage hostile targets">Focus combat</button>
+        <button class="tool-btn" onclick="focusBoundary()" title="Move camera to the X = 25 km border to watch drones transfer between Node 0 and Node 1">Focus border</button>
+        <button class="tool-btn" id="tourBtn" onclick="toggleTour()" title="Automatically tour the 4 core features: full sectors, MPI migration, combat and evade, and sensor fusion">Guided tour</button>
+        <button class="tool-btn" id="pauseBtn" onclick="togglePause()" title="Freeze or resume the display so you can inspect events and explain them">Pause</button>
+      </div>
+
+      <div class="tour-banner" id="tourBanner" role="status" aria-live="polite">
+        <div class="tour-banner-title" id="tourTitle"></div>
+        <div class="tour-banner-desc" id="tourDesc"></div>
+      </div>
+
+      <div class="focus-card" id="focusCard">
+        <div class="focus-card-head">
+          <span class="focus-card-title" id="focusTitle">Click any drone or event to inspect</span>
+          <button class="focus-clear" id="focusClearBtn" style="display:none" onclick="clearSelection()">Clear</button>
+        </div>
+        <div class="focus-card-body" id="focusBody">
+          Drag the map to pan, scroll or use &minus; / + to zoom. Yellow rings mark drones evading enemy fire; gold arcs mark drones transferring across the 25 km MPI border.
+        </div>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="Simulation telemetry and activity log">
+      <div class="panel-section">
+        <div class="section-title">
+          <span>System invariants</span>
+          <span class="section-hint" id="cameraReadout">25.0, 12.5 km</span>
+        </div>
+        <div class="metric-grid">
+          <div class="metric-box" title="Total distinct drone IDs tracked across both computers (must stay 1,000)">
+            <span class="m-label">Unique drones</span>
+            <span class="m-val" id="mUnique">0</span>
+          </div>
+          <div class="metric-box" title="Checks our 2-phase MPI handoff guarantee: zero duplicate drone ownership">
+            <span class="m-label">Ownership check</span>
+            <span class="m-val ok" id="mDup">Zero duplicates</span>
+          </div>
+          <div class="metric-box" title="Active targets currently alive versus eliminated in combat">
+            <span class="m-label">Targets (alive / elim.)</span>
+            <span class="m-val" id="mTargets">0 / 0</span>
+          </div>
+          <div class="metric-box" title="Targets tracked by combining noisy radar scans from both nodes">
+            <span class="m-label">Fused radar tracks</span>
+            <span class="m-val" id="mTracks">0</span>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <h3>Node 0 (Region A: 0–25 km)</h3>
-        <div class="row"><span>Health</span><span id="n0Health" class="badge OFFLINE">OFFLINE</span></div>
-        <div class="row"><span>Step</span><strong id="n0Step">-</strong></div>
-        <div class="row"><span>Active Drones</span><strong id="n0Drones">0</strong></div>
-        <div class="row"><span>Migrated Out / In</span><strong id="n0Mig">0 / 0</strong></div>
+      <div class="panel-section grow">
+        <div class="section-title">
+          <span>Live distributed events</span>
+          <span class="section-hint">Click any event to focus</span>
+        </div>
+        <div class="activity-list" id="activityList">
+          <div style="color:var(--ink-muted);font-size:12px;padding:6px 2px;">
+            Waiting for live events from Node 0 and Node 1...
+          </div>
+        </div>
       </div>
 
-      <div class="card">
-        <h3>Node 1 (Region B: 25–50 km)</h3>
-        <div class="row"><span>Health</span><span id="n1Health" class="badge OFFLINE">OFFLINE</span></div>
-        <div class="row"><span>Step</span><strong id="n1Step">-</strong></div>
-        <div class="row"><span>Active Drones</span><strong id="n1Drones">0</strong></div>
-        <div class="row"><span>Migrated Out / In</span><strong id="n1Mig">0 / 0</strong></div>
-      </div>
-
-      <div class="card">
-        <h3>LOD &amp; Viewport Stats</h3>
-        <div class="row"><span>Total Rendered</span><strong id="visCount">0</strong></div>
-        <div class="row"><span>Fused Tracks</span><strong id="trackCount">0</strong></div>
-        <div class="row"><span>Tracked Drone</span><strong id="trackedLabel">None</strong></div>
-        <div class="row"><span>Camera Center</span><strong id="camPos">25000, 12500 m</strong></div>
-      </div>
-
-      <div class="card">
-        <h3>Legend</h3>
-        <div class="legend-item"><span class="dot" style="background:#3b82f6"></span>Node 0 Drone (Patrol / Recon)</div>
-        <div class="legend-item"><span class="dot" style="background:#a855f7"></span>Node 1 Drone (Patrol / Recon)</div>
-        <div class="legend-item"><span class="dot" style="background:#f97316"></span>Combat / Target Elimination</div>
-        <div class="legend-item"><span class="dot" style="background:#facc15"></span>Evade / High Threat</div>
-        <div class="legend-item"><span class="dot" style="background:#ef4444"></span>Hostile Target (200m radius)</div>
-        <div class="legend-item"><span class="dot" style="background:#22c55e"></span>Fused Sensor Track</div>
-      </div>
+      <details class="settings">
+        <summary>Connection &amp; offline demo settings</summary>
+        <div class="settings-body">
+          <label class="host-field">
+            <span>Node 0 host (:8080)</span>
+            <input id="host0Input" type="text" value="localhost" placeholder="localhost or IP" />
+          </label>
+          <label class="host-field">
+            <span>Node 1 host (:8081)</span>
+            <input id="host1Input" type="text" value="localhost" placeholder="localhost or friend IP" />
+          </label>
+          <div class="demo-row">
+            <span style="font-size:11.5px;color:var(--ink-muted)">Run built-in browser simulation without C++</span>
+            <button class="tool-btn" id="demoBtn" style="height:28px;padding:0 10px" onclick="toggleDemo()">Demo: Off</button>
+          </div>
+        </div>
+      </details>
     </aside>
-  </div>
+  </main>
+
+  <footer class="legend-bar" aria-label="Map symbol key">
+    <span class="key-item"><span class="key-swatch" style="background:var(--sector-a)"></span>Node 0 drone (West)</span>
+    <span class="key-item"><span class="key-swatch" style="background:var(--sector-b)"></span>Node 1 drone (East)</span>
+    <span class="key-item"><span class="key-swatch" style="background:#f97316"></span>Attacking drone (-50 HP/shot)</span>
+    <span class="key-item"><span class="key-swatch ring"></span>Evading danger (low HP / threat)</span>
+    <span class="key-item"><span class="key-swatch" style="background:var(--crimson)"></span>Hostile enemy (200 m danger zone)</span>
+    <span class="key-item"><span class="key-swatch hex"></span>Civilian (safe, never attacked)</span>
+    <span class="key-item"><span class="key-swatch fusion"></span>Sensor fusion (A + B scans)</span>
+    <span class="key-item"><span style="color:#94a3b8;font-weight:700">&times;</span>Disabled drone (0 HP)</span>
+  </footer>
 
   <script>
     const WORLD_W = 50000;
     const WORLD_H = 25000;
     const BOUNDARY_X = 25000;
+    const HANDOFF_MARGIN = 250;
 
-    // 6 Non-Linear Zoom Levels per ROADMAP.md (viewSpanMeters across canvas width)
     const ZOOM_LEVELS = [
-      { pct: 25,  spanM: 52000, label: '25% (50 km Strategic View — Points & Boundary)' },
-      { pct: 50,  spanM: 10000, label: '50% (10 km Sector View — Swarms, Handoff & Danger Radii)' },
-      { pct: 75,  spanM: 4000,  label: '75% (4 km Operational View — Directional Icons & Recon Paths)' },
-      { pct: 100, spanM: 2000,  label: '100% (2 000 m Tactical View — HP Bars, Threat Halos & Firing)' },
-      { pct: 125, spanM: 500,   label: '125% (500 m Close Combat — IDs, Exact HP & Sensor Fusion)' },
-      { pct: 150, spanM: 100,   label: '150% (100 m Macro View — 35m Inspection & Velocity Vectors)' }
+      { pct: 25,  spanM: 52000, gridM: 5000, name: 'Full map (50 km)' },
+      { pct: 50,  spanM: 10000, gridM: 2000, name: 'Sector view (10 km)' },
+      { pct: 75,  spanM: 4000,  gridM: 500,  name: 'Patrol view (4 km)' },
+      { pct: 100, spanM: 2000,  gridM: 250,  name: 'Combat view (2 km)' },
+      { pct: 125, spanM: 500,   gridM: 100,  name: 'Close-up (500 m)' },
+      { pct: 150, spanM: 100,   gridM: 25,   name: 'Macro inspection (100 m)' }
+    ];
+
+    const STATUS_INFO = [
+      { short: 'Idle',       explain: 'Standing by awaiting mission orders.' },
+      { short: 'Patrol',     explain: 'Scanning its assigned sector for targets.' },
+      { short: 'Migrating',  explain: 'Transferring ownership to the neighbor computer via MPI.' },
+      { short: 'Arriving',   explain: 'Completing MPI handoff into the new sector.' },
+      { short: 'Task',       explain: 'Executing an assigned swarm waypoint task.' },
+      { short: 'Disabled',   explain: 'Out of action (0 HP or depleted battery).' },
+      { short: 'Recon',      explain: 'Flying a reconnaissance route across the sector.' },
+      { short: 'Inspecting', explain: 'Approaching within 35 m to verify if the target is hostile or civilian.' },
+      { short: 'Combat',     explain: 'Orbiting at 105 m stand-off range and firing 50 HP shots (2 hits eliminate).' },
+      { short: 'Evading',    explain: 'Retreating from enemy fire after entering danger or dropping below 40% HP.' }
+    ];
+
+    const TOUR_STAGES = [
+      {
+        title: '1 of 4 · Spatial partitioning across two computers',
+        desc: 'Node 0 (blue) simulates the west 25x25 km sector and Node 1 (green) simulates the east 25x25 km sector in parallel with OpenMP.'
+      },
+      {
+        title: '2 of 4 · Live MPI agent migration at X = 25 km',
+        desc: 'When a drone crosses the yellow 250 m hysteresis zone, it transfers via 2-phase MPI handoff (REQ -> ACK -> delete old copy) with zero duplicates.'
+      },
+      {
+        title: '3 of 4 · Tactical combat & autonomous evade',
+        desc: 'Scouts identify hostile threats at 35 m, attackers orbit at 105 m firing 50 HP shots (2 hits kill), and damaged drones show amber Evade rings as they pull back.'
+      },
+      {
+        title: '4 of 4 · Decentralized sensor fusion',
+        desc: 'Blue (+) and green (+) crosses show noisy radar scans from Node 0 and Node 1 merged into a single accurate cyan consensus track.'
+      }
     ];
 
     let zoomIdx = 0;
     let camX = 25000;
     let camY = 12500;
+    let paused = false;
     let demoMode = false;
-    let demoStep = 0;
-    let autoFocus = true;
+    let tourActive = false;
+    let tourStageIdx = 0;
+    let tourStageStartMs = 0;
     let trackedDroneId = null;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const STATUS_NAMES = ['IDLE', 'PATROL', 'MIG_OUT', 'MIG_IN', 'TASK', 'FAILED', 'RECON', 'INSPECT', 'COMBAT', 'EVADE'];
 
     let nodeData = { 0: null, 1: null };
+    const lastSimMsByRank = { 0: 0, 1: 0 };
+    const pollingRank = { 0: false, 1: false };
+    const nodeHosts = {
+      0: localStorage.getItem('sim_host_0') || 'localhost',
+      1: localStorage.getItem('sim_host_1') || 'localhost'
+    };
+
+    // Persistent, slow-fading visual callouts so events stay readable for 4.5s (never millisecond flashes)
+    const prevDroneState = new Map();     // droneId -> { rank, x, y, st, hp }
+    const prevTargetState = new Map();    // targetId -> { hp, alive, x, y }
+    const migrationEffects = [];          // { id, fromX, fromY, fromRank, toRank, hp, startMs, durationMs }
+    const combatPopups = [];              // { x, y, text, isKill, startMs, durationMs }
+    const evadeCallouts = new Map();      // droneId -> { startMs, lastSeenMs, x, y, hp }
+    const mergedEvents = [];              // chronological feed with world coords for click-to-focus
+    const seenEventKeys = new Set();
+    let lastCheckpointSeen = 0;
+    let cpFlashUntil = 0;
+
     const canvas = document.getElementById('simCanvas');
     const ctx = canvas.getContext('2d');
     let viewW = 1, viewH = 1;
@@ -235,223 +782,7 @@
     window.addEventListener('resize', resize);
     resize();
 
-    function collectScene() {
-      const droneMap = new Map();
-      const targetMap = new Map();
-      for (const rank of [0, 1]) {
-        const d = nodeData[rank];
-        if (!d) continue;
-        const step = d.step || 0;
-        for (const dr of (d.drones || [])) {
-          const prev = droneMap.get(dr.id);
-          // Deduplicate boundary-crossing drones: prefer non-MIGRATING_OUT (st !== 2), then newer step
-          if (!prev ||
-              (prev.st === 2 && dr.st !== 2) ||
-              (prev.st === dr.st && step > prev._step)) {
-            droneMap.set(dr.id, { ...dr, rank, _step: step });
-          }
-        }
-        for (const t of (d.targets || [])) {
-          const prev = targetMap.get(t.id);
-          if (!prev || (!t.alive && prev.alive) || t.hp < prev.hp) targetMap.set(t.id, t);
-        }
-      }
-      return { allDrones: Array.from(droneMap.values()), allTargets: Array.from(targetMap.values()) };
-    }
-
-    function findNearestDrone(allDrones, x, y, excludeId = null) {
-      let best = null, bestDistSq = Infinity;
-      let fallback = null, fallbackDistSq = Infinity;
-      for (const dr of allDrones) {
-        if (dr.id === excludeId) continue;
-        const dx = dr.x - x, dy = dr.y - y;
-        const d2 = dx * dx + dy * dy;
-        if (dr.st !== 5 && d2 < bestDistSq) { best = dr; bestDistSq = d2; }
-        if (d2 < fallbackDistSq) { fallback = dr; fallbackDistSq = d2; }
-      }
-      return best || fallback;
-    }
-
-    function syncAutoFocusButton() {
-      const btn = document.getElementById('autoBtn');
-      btn.textContent = 'Auto-Focus: ' + (autoFocus ? 'ON' : 'OFF');
-      btn.classList.toggle('active', autoFocus);
-    }
-
-    function snapToNearestDrone(forceNew = false) {
-      const { allDrones } = collectScene();
-      if (!allDrones.length) return;
-      let target = !forceNew && trackedDroneId !== null
-        ? allDrones.find(dr => dr.id === trackedDroneId && dr.st !== 5)
-        : null;
-      if (!target) target = findNearestDrone(allDrones, camX, camY);
-      if (target) {
-        trackedDroneId = target.id;
-        camX = target.x;
-        camY = target.y;
-      }
-    }
-
-    function setZoomIdx(idx, anchorWX = null, anchorWY = null) {
-      zoomIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, idx));
-      for (let i = 0; i < ZOOM_LEVELS.length; i++) {
-        document.getElementById('z' + i).classList.toggle('active', i === zoomIdx);
-      }
-      document.getElementById('lodLabel').textContent = 'Zoom: ' + ZOOM_LEVELS[zoomIdx].label;
-
-      if (zoomIdx === 0) {
-        camX = 25000;
-        camY = 12500;
-      } else if (autoFocus) {
-        // Keep the user's selected/clicked drone locked; only pick a new one if none is selected yet
-        const { allDrones } = collectScene();
-        const existing = trackedDroneId !== null
-          ? allDrones.find(dr => dr.id === trackedDroneId && dr.st !== 5)
-          : null;
-        if (existing) {
-          camX = existing.x;
-          camY = existing.y;
-        } else if (anchorWX !== null && anchorWY !== null) {
-          const nearCursor = findNearestDrone(allDrones, anchorWX, anchorWY);
-          if (nearCursor) {
-            trackedDroneId = nearCursor.id;
-            camX = nearCursor.x;
-            camY = nearCursor.y;
-          }
-        } else {
-          snapToNearestDrone(false);
-        }
-      }
-    }
-
-    function toggleAutoFocus() {
-      autoFocus = !autoFocus;
-      syncAutoFocusButton();
-      if (autoFocus && zoomIdx >= 1) snapToNearestDrone(false);
-    }
-
-    function focusNextDrone() {
-      const { allDrones } = collectScene();
-      const active = allDrones.filter(dr => dr.st !== 5);
-      if (!active.length) return;
-      // Prioritize combat / evade drones first, then sort by ID for predictable cycling
-      active.sort((a, b) => {
-        const pa = (a.st === 8 ? 0 : a.st === 9 ? 1 : a.st === 7 ? 2 : 3);
-        const pb = (b.st === 8 ? 0 : b.st === 9 ? 1 : b.st === 7 ? 2 : 3);
-        return pa !== pb ? pa - pb : a.id - b.id;
-      });
-      const curIdx = active.findIndex(dr => dr.id === trackedDroneId);
-      const next = active[(curIdx + 1) % active.length];
-      trackedDroneId = next.id;
-      camX = next.x;
-      camY = next.y;
-      autoFocus = true;
-      syncAutoFocusButton();
-      if (zoomIdx < 3) setZoomIdx(4); // Jump to 125% (500m) close combat view if zoomed far out
-    }
-
-    function focusBoundary() {
-      autoFocus = false;
-      trackedDroneId = null;
-      syncAutoFocusButton();
-      camX = 25000;
-      camY = 12500;
-    }
-
-    function toggleDemo() {
-      demoMode = !demoMode;
-      const btn = document.getElementById('demoBtn');
-      btn.textContent = 'Demo Mode: ' + (demoMode ? 'ON' : 'OFF');
-      btn.classList.toggle('active', demoMode);
-      if (demoMode) {
-        initDemoWorld();
-        stepDemoWorld(performance.now());
-        if (autoFocus && zoomIdx >= 1) snapToNearestDrone(true);
-      }
-    }
-
-    // Panning & click-to-track with mouse
-    let dragging = false, movedDuringDrag = false, lastMX = 0, lastMY = 0;
-    canvas.addEventListener('mousedown', e => {
-      dragging = true;
-      movedDuringDrag = false;
-      lastMX = e.clientX;
-      lastMY = e.clientY;
-    });
-    window.addEventListener('mouseup', e => {
-      if (dragging && !movedDuringDrag && e.target === canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
-        const clickWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
-        const clickWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
-        const { allDrones } = collectScene();
-        const nearest = findNearestDrone(allDrones, clickWX, clickWY);
-        if (nearest) {
-          trackedDroneId = nearest.id;
-          autoFocus = true;
-          syncAutoFocusButton();
-          if (zoomIdx >= 1) { camX = nearest.x; camY = nearest.y; }
-        }
-      }
-      dragging = false;
-    });
-    window.addEventListener('mousemove', e => {
-      if (!dragging) return;
-      const dx = e.clientX - lastMX, dy = e.clientY - lastMY;
-      if (Math.hypot(dx, dy) > 3) {
-        movedDuringDrag = true;
-        if (autoFocus) {
-          autoFocus = false;
-          syncAutoFocusButton();
-        }
-      }
-      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
-      camX -= dx / pxPerM;
-      camY -= dy / pxPerM;
-      camX = Math.max(0, Math.min(WORLD_W, camX));
-      camY = Math.max(0, Math.min(WORLD_H, camY));
-      lastMX = e.clientX;
-      lastMY = e.clientY;
-    });
-
-    let lastWheelMs = 0;
-    canvas.addEventListener('wheel', e => {
-      e.preventDefault();
-      const now = performance.now();
-      if (now - lastWheelMs < 110) return;
-      lastWheelMs = now;
-
-      const rect = canvas.getBoundingClientRect();
-      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
-      const hoverWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
-      const hoverWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
-
-      if (e.deltaY < 0 && zoomIdx < ZOOM_LEVELS.length - 1) setZoomIdx(zoomIdx + 1, hoverWX, hoverWY);
-      else if (e.deltaY > 0 && zoomIdx > 0) setZoomIdx(zoomIdx - 1, hoverWX, hoverWY);
-    }, { passive: false });
-
-    canvas.addEventListener('dblclick', e => {
-      const rect = canvas.getBoundingClientRect();
-      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
-      const clickWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
-      const clickWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
-      const { allDrones } = collectScene();
-      const nearest = findNearestDrone(allDrones, clickWX, clickWY);
-      if (nearest) {
-        trackedDroneId = nearest.id;
-        autoFocus = true;
-        syncAutoFocusButton();
-        setZoomIdx(Math.max(zoomIdx, 4)); // Immediately zoom to 125% (500m) on double-clicked drone
-      }
-    });
-
-    const lastSimMsByRank = { 0: 0, 1: 0 };
-    const pollingRank = { 0: false, 1: false };
-    const nodeHosts = {
-      0: localStorage.getItem('sim_host_0') || 'localhost',
-      1: localStorage.getItem('sim_host_1') || 'localhost'
-    };
-
+    // Wire host inputs
     for (const r of [0, 1]) {
       const inp = document.getElementById(`host${r}Input`);
       if (inp) {
@@ -464,266 +795,556 @@
       }
     }
 
-    let demoWorld = null;
+    function worldToScreen(wx, wy, pxPerM) {
+      return {
+        sx: viewW * 0.5 + (wx - camX) * pxPerM,
+        sy: viewH * 0.5 + (wy - camY) * pxPerM
+      };
+    }
 
+    function syncZoomUI() {
+      const sel = document.getElementById('zoomSelect');
+      if (sel) sel.value = String(zoomIdx);
+      const outBtn = document.getElementById('zoomOutBtn');
+      const inBtn = document.getElementById('zoomInBtn');
+      if (outBtn) outBtn.disabled = zoomIdx <= 0;
+      if (inBtn) inBtn.disabled = zoomIdx >= ZOOM_LEVELS.length - 1;
+    }
+
+    function setZoomIdx(idx, anchorWX = null, anchorWY = null, fromTour = false) {
+      if (!fromTour && tourActive) stopTour();
+      zoomIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, idx));
+      syncZoomUI();
+
+      if (zoomIdx === 0) {
+        camX = 25000;
+        camY = 12500;
+      } else if (anchorWX !== null && anchorWY !== null) {
+        camX = Math.max(0, Math.min(WORLD_W, anchorWX));
+        camY = Math.max(0, Math.min(WORLD_H, anchorWY));
+      }
+    }
+
+    function stepZoom(delta) {
+      setZoomIdx(zoomIdx + delta);
+    }
+
+    function onZoomDropdown(val) {
+      setZoomIdx(parseInt(val, 10) || 0);
+    }
+
+    function clearSelection() {
+      trackedDroneId = null;
+      document.getElementById('focusClearBtn').style.display = 'none';
+      document.getElementById('focusTitle').textContent = 'Click any drone or event to inspect';
+      document.getElementById('focusBody').textContent =
+        'Drag the map to pan, scroll or use - / + to zoom. Amber rings mark drones evading enemy fire; gold arcs mark drones transferring across the 25 km MPI border.';
+    }
+
+    function focusBoundary() {
+      if (tourActive) stopTour();
+      trackedDroneId = null;
+      const recentMig = migrationEffects[migrationEffects.length - 1];
+      const y = recentMig ? recentMig.fromY : 12600;
+      setZoomIdx(2, BOUNDARY_X, y, true);
+    }
+
+    function focusActiveCombat() {
+      if (tourActive) stopTour();
+      const { allDrones, allTargets } = collectScene();
+      const shooter = allDrones.find(d => d.st === 8 && d.ft >= 0) ||
+                      allDrones.find(d => d.st === 8) ||
+                      allDrones.find(d => d.st === 9);
+      const hostile = allTargets.find(t => t.alive && t.hostile);
+      if (shooter) {
+        trackedDroneId = shooter.id;
+        const tgt = allTargets.find(t => t.id === shooter.ft && t.alive) || hostile;
+        const fx = tgt ? (shooter.x + tgt.x) * 0.5 : shooter.x;
+        const fy = tgt ? (shooter.y + tgt.y) * 0.5 : shooter.y;
+        setZoomIdx(3, fx, fy, true);
+      } else if (hostile) {
+        trackedDroneId = null;
+        setZoomIdx(3, hostile.x, hostile.y, true);
+      } else {
+        setZoomIdx(3, 24900, 12600, true);
+      }
+    }
+
+    function stopTour() {
+      tourActive = false;
+      const btn = document.getElementById('tourBtn');
+      btn.classList.remove('tour-active');
+      btn.textContent = 'Guided tour';
+      document.getElementById('tourBanner').classList.remove('visible');
+    }
+
+    function applyTourStage(idx, nowMs) {
+      tourStageIdx = idx % TOUR_STAGES.length;
+      tourStageStartMs = nowMs;
+      const stage = TOUR_STAGES[tourStageIdx];
+      document.getElementById('tourTitle').textContent = stage.title;
+      document.getElementById('tourDesc').textContent = stage.desc;
+
+      const { allDrones, allTargets } = collectScene();
+      if (tourStageIdx === 0) {
+        trackedDroneId = null;
+        setZoomIdx(0, 25000, 12500, true);
+      } else if (tourStageIdx === 1) {
+        trackedDroneId = null;
+        const mig = migrationEffects[migrationEffects.length - 1];
+        const nearB = allDrones.find(d => Math.abs(d.x - BOUNDARY_X) < 1000);
+        setZoomIdx(2, BOUNDARY_X, mig ? mig.fromY : (nearB ? nearB.y : 12600), true);
+      } else if (tourStageIdx === 2) {
+        const fighter = allDrones.find(d => d.st === 8 && d.ft >= 0) || allDrones.find(d => d.st === 9);
+        const hostile = allTargets.find(t => t.alive && t.hostile);
+        const tgt = (fighter && allTargets.find(t => t.id === fighter.ft && t.alive)) || hostile;
+        trackedDroneId = fighter ? fighter.id : null;
+        if (tgt) setZoomIdx(3, tgt.x, tgt.y, true);
+        else setZoomIdx(3, 24900, 12600, true);
+      } else {
+        trackedDroneId = null;
+        const t = allTargets.find(x => x.alive && Math.abs(x.x - BOUNDARY_X) < 5000) ||
+                  allTargets.find(x => x.alive);
+        if (t) setZoomIdx(4, t.x, t.y, true);
+        else setZoomIdx(4, 24900, 12600, true);
+      }
+    }
+
+    function toggleTour() {
+      if (tourActive) {
+        stopTour();
+        return;
+      }
+      if (paused) togglePause();
+      tourActive = true;
+      const btn = document.getElementById('tourBtn');
+      btn.classList.add('tour-active');
+      btn.textContent = 'Stop tour';
+      document.getElementById('tourBanner').classList.add('visible');
+      applyTourStage(0, performance.now());
+    }
+
+    function togglePause() {
+      paused = !paused;
+      const btn = document.getElementById('pauseBtn');
+      btn.textContent = paused ? 'Resume' : 'Pause';
+      btn.classList.toggle('active', paused);
+    }
+
+    function toggleDemo() {
+      demoMode = !demoMode;
+      const btn = document.getElementById('demoBtn');
+      btn.textContent = demoMode ? 'Demo: On' : 'Demo: Off';
+      btn.classList.toggle('active', demoMode);
+      if (demoMode) {
+        initDemoWorld();
+        stepDemoWorld(performance.now());
+      }
+    }
+
+    // Pan, wheel zoom, and click-to-inspect
+    let dragging = false, movedDuringDrag = false, lastMX = 0, lastMY = 0;
+    canvas.addEventListener('mousedown', e => {
+      dragging = true;
+      movedDuringDrag = false;
+      lastMX = e.clientX;
+      lastMY = e.clientY;
+    });
+
+    window.addEventListener('mouseup', e => {
+      if (dragging && !movedDuringDrag && e.target === canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+        const clickWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
+        const clickWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
+        const { allDrones } = collectScene();
+        let nearest = null, bestD = Infinity;
+        for (const dr of allDrones) {
+          const d = Math.hypot(dr.x - clickWX, dr.y - clickWY);
+          if (d < bestD) { bestD = d; nearest = dr; }
+        }
+        const maxPickMeters = Math.max(80, 28 / pxPerM);
+        if (nearest && bestD <= maxPickMeters) {
+          trackedDroneId = nearest.id;
+        }
+      }
+      dragging = false;
+    });
+
+    window.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lastMX, dy = e.clientY - lastMY;
+      if (Math.hypot(dx, dy) > 3) {
+        movedDuringDrag = true;
+        if (tourActive) stopTour();
+      }
+      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+      camX = Math.max(0, Math.min(WORLD_W, camX - dx / pxPerM));
+      camY = Math.max(0, Math.min(WORLD_H, camY - dy / pxPerM));
+      lastMX = e.clientX;
+      lastMY = e.clientY;
+    });
+
+    let lastWheelMs = 0;
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelMs < 110) return;
+      lastWheelMs = now;
+      const rect = canvas.getBoundingClientRect();
+      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+      const hoverWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
+      const hoverWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
+      if (e.deltaY < 0 && zoomIdx < ZOOM_LEVELS.length - 1) setZoomIdx(zoomIdx + 1, hoverWX, hoverWY);
+      else if (e.deltaY > 0 && zoomIdx > 0) setZoomIdx(zoomIdx - 1, hoverWX, hoverWY);
+    }, { passive: false });
+
+    function collectScene() {
+      const droneMap = new Map();
+      const targetMap = new Map();
+      const tracksMap = new Map();
+      const allObs = [];
+      let rawDroneTotal = 0;
+
+      for (const rank of [0, 1]) {
+        const d = nodeData[rank];
+        if (!d) continue;
+        const step = d.step || 0;
+        const drones = d.drones || [];
+        rawDroneTotal += drones.length;
+
+        for (const dr of drones) {
+          const prev = droneMap.get(dr.id);
+          if (!prev ||
+              (prev.st === 2 && dr.st !== 2) ||
+              (prev.st === dr.st && step > prev._step)) {
+            droneMap.set(dr.id, { ...dr, rank, _step: step });
+          }
+        }
+        for (const t of (d.targets || [])) {
+          const prev = targetMap.get(t.id);
+          if (!prev) {
+            targetMap.set(t.id, { ...t });
+          } else {
+            const merged = { ...prev };
+            if (!t.alive) { merged.alive = false; merged.hp = 0; }
+            else if (t.hp < merged.hp) merged.hp = t.hp;
+            if (t.firing_at_drone >= 0) merged.firing_at_drone = t.firing_at_drone;
+            targetMap.set(t.id, merged);
+          }
+        }
+        for (const tr of (d.tracks || [])) {
+          const prev = tracksMap.get(tr.id);
+          if (!prev || tr.conf > prev.conf) tracksMap.set(tr.id, tr);
+        }
+        for (const ob of (d.observations || [])) {
+          allObs.push(ob);
+        }
+      }
+
+      const uniqueCount = droneMap.size;
+      const dupCount = Math.max(0, rawDroneTotal - uniqueCount);
+      return {
+        allDrones: Array.from(droneMap.values()),
+        allTargets: Array.from(targetMap.values()),
+        allTracks: Array.from(tracksMap.values()),
+        allObs,
+        uniqueCount,
+        dupCount
+      };
+    }
+
+    function detectVisualEvents(allDrones, allTargets, nowMs) {
+      // 1. Track migrations & lingering evade badges
+      for (const dr of allDrones) {
+        const prev = prevDroneState.get(dr.id);
+        if (prev && prev.rank !== dr.rank) {
+          migrationEffects.push({
+            id: dr.id,
+            fromX: prev.x,
+            fromY: prev.y,
+            fromRank: prev.rank,
+            toRank: dr.rank,
+            hp: Math.round(dr.hp),
+            startMs: nowMs,
+            durationMs: 4800 // Slow, clearly readable 4.8s handoff trail
+          });
+          if (migrationEffects.length > 6) migrationEffects.shift();
+        }
+        if (dr.st === 9) {
+          const ex = evadeCallouts.get(dr.id);
+          evadeCallouts.set(dr.id, {
+            startMs: ex ? ex.startMs : nowMs,
+            lastSeenMs: nowMs,
+            x: dr.x,
+            y: dr.y,
+            hp: Math.round(dr.hp),
+            rank: dr.rank
+          });
+        }
+        prevDroneState.set(dr.id, { rank: dr.rank, x: dr.x, y: dr.y, st: dr.st, hp: dr.hp });
+      }
+
+      // Keep evade callouts visible for 2.5s after drone finishes evading so they never blink away
+      for (const [id, ev] of evadeCallouts.entries()) {
+        if (nowMs - ev.lastSeenMs > 2500) evadeCallouts.delete(id);
+      }
+
+      // 2. Track target hits & eliminations with 4s lingering callout
+      for (const t of allTargets) {
+        const prev = prevTargetState.get(t.id);
+        if (prev) {
+          if (prev.alive && !t.alive) {
+            combatPopups.push({
+              x: t.x, y: t.y,
+              text: `Enemy #${t.id} eliminated (2/2 hits)`,
+              isKill: true,
+              startMs: nowMs,
+              durationMs: 4500
+            });
+          } else if (t.alive && t.hp < prev.hp - 1) {
+            const delta = Math.round(prev.hp - t.hp);
+            combatPopups.push({
+              x: t.x, y: t.y,
+              text: `Direct hit -${delta} HP (${Math.round(t.hp)} HP left)`,
+              isKill: false,
+              startMs: nowMs,
+              durationMs: 3200
+            });
+          }
+        }
+        prevTargetState.set(t.id, { hp: t.hp, alive: t.alive, x: t.x, y: t.y });
+      }
+
+      // Prune expired animations
+      for (let i = migrationEffects.length - 1; i >= 0; i--) {
+        if (nowMs - migrationEffects[i].startMs > migrationEffects[i].durationMs) {
+          migrationEffects.splice(i, 1);
+        }
+      }
+      for (let i = combatPopups.length - 1; i >= 0; i--) {
+        if (nowMs - combatPopups[i].startMs > combatPopups[i].durationMs) {
+          combatPopups.splice(i, 1);
+        }
+      }
+
+      // 3. Ingest discrete C++ events into clickable Activity Log
+      let added = false;
+      for (const rank of [0, 1]) {
+        const d = nodeData[rank];
+        if (!d || !d.events) continue;
+        for (const ev of d.events) {
+          const key = `${rank}:${ev.seq}`;
+          if (seenEventKeys.has(key)) continue;
+          seenEventKeys.add(key);
+          // Infer map coordinates for click-to-focus
+          let wx = BOUNDARY_X, wy = 12500, z = 2, droneId = null;
+          const dm = /Drone #(\d+)/.exec(ev.msg);
+          const tm = /Enemy #(\d+)/.exec(ev.msg);
+          if (dm) {
+            const id = parseInt(dm[1], 10);
+            const found = allDrones.find(x => x.id === id);
+            if (found) { wx = found.x; wy = found.y; droneId = id; z = 3; }
+          }
+          if (tm) {
+            const tid = parseInt(tm[1], 10);
+            const found = allTargets.find(x => x.id === tid);
+            if (found) { wx = found.x; wy = found.y; z = 3; }
+          }
+          if (ev.type === 'CHECKPOINT') { wx = 25000; wy = 12500; z = 0; }
+          mergedEvents.unshift({
+            rank,
+            step: ev.step,
+            type: ev.type,
+            msg: ev.msg,
+            wx, wy, z, droneId
+          });
+          added = true;
+        }
+      }
+      if (mergedEvents.length > 24) mergedEvents.length = 24;
+      if (added) renderActivityFeed();
+    }
+
+    function jumpToEvent(idx) {
+      const ev = mergedEvents[idx];
+      if (!ev) return;
+      if (tourActive) stopTour();
+      trackedDroneId = ev.droneId;
+      setZoomIdx(ev.z, ev.wx, ev.wy, true);
+    }
+
+    const EVENT_LABELS = {
+      MIGRATE: 'MPI Handoff',
+      ACK: 'Handoff Verified',
+      COMBAT: 'Drone Strike',
+      KILL: 'Target Eliminated',
+      CHECKPOINT: 'State Saved',
+      FAULT: 'Node Lost',
+      RECOVER: 'Node Recovered'
+    };
+
+    function renderActivityFeed() {
+      const list = document.getElementById('activityList');
+      if (!list) return;
+      if (!mergedEvents.length) return;
+      list.innerHTML = '';
+      for (let i = 0; i < mergedEvents.length; i++) {
+        const ev = mergedEvents[i];
+        const btn = document.createElement('button');
+        btn.className = `activity-item type-${ev.type}`;
+        btn.title = 'Click to move the map camera to this event';
+        btn.onclick = () => jumpToEvent(i);
+
+        const head = document.createElement('div');
+        head.className = 'act-head';
+        const tag = document.createElement('span');
+        tag.className = 'act-tag';
+        tag.textContent = EVENT_LABELS[ev.type] || ev.type;
+        const meta = document.createElement('span');
+        meta.textContent = `Node ${ev.rank} · Step ${ev.step}`;
+        head.append(tag, meta);
+
+        const body = document.createElement('div');
+        body.className = 'act-msg';
+        body.textContent = ev.msg;
+
+        btn.append(head, body);
+        list.appendChild(btn);
+      }
+    }
+
+    // Offline Demo Mode (for standalone browser preview without C++)
+    let demoWorld = null;
     function initDemoWorld() {
       const drones = [];
       for (let rank = 0; rank < 2; rank++) {
-        const minX = rank === 0 ? 1500 : 25800;
-        const maxX = rank === 0 ? 24200 : 48500;
-        for (let i = 0; i < 45; i++) {
+        const minX = rank === 0 ? 2000 : 25800;
+        const maxX = rank === 0 ? 24200 : 48000;
+        for (let i = 0; i < 60; i++) {
           let x = minX + Math.random() * (maxX - minX);
           let y = 2000 + Math.random() * 21000;
-          let st = (i % 9 === 0) ? 6 : 1;
-          let wx = 2000 + Math.random() * 46000;
-          let wy = 2000 + Math.random() * 21000;
-          let ft = -1;
-          // Seed a few drones close to initial enemies so 125%-150% zoom immediately shows action
+          let st = 1, ft = -1, wx = 2000 + Math.random() * 46000, wy = 2000 + Math.random() * 21000;
           if (rank === 0 && i < 2) {
-            x = 24720 + i * 70; y = 12520 + i * 50;
-            st = 8; ft = 1; wx = 24900; wy = 12600;
+            x = 24790 + i * 35; y = 12540 + i * 60; st = 8; ft = 1; wx = 24900; wy = 12600;
           } else if (rank === 1 && i === 0) {
-            x = 25040; y = 12650;
-            st = 8; ft = 1; wx = 24900; wy = 12600;
+            x = 25010; y = 12640; st = 8; ft = 1; wx = 24900; wy = 12600;
           } else if (rank === 0 && i === 2) {
-            x = 12450; y = 12480;
-            st = 7; wx = 12500; wy = 12500;
+            x = 24830; y = 12720; st = 9; wx = 24100; wy = 13200;
           }
           const ang = Math.atan2(wy - y, wx - x);
           drones.push({
-            id: rank * 10000 + i + 1,
-            rank, x, y,
+            id: rank * 10000 + i + 1, rank, x, y,
             vx: Math.cos(ang) * 45, vy: Math.sin(ang) * 45,
-            hp: 100, bat: 85 + Math.random() * 15,
-            st, thr: 0, ft, wx, wy,
-            cooldown: Math.random() * 0.8
+            hp: (rank === 0 && i === 2) ? 28 : 100, bat: 92,
+            st, thr: (rank === 0 && i === 2) ? 0.85 : 0, ft, wx, wy, cooldown: 0.4
           });
         }
       }
       const targets = [
-        { id: 0, x: 12500, y: 12500, hp: 100, hostile: false, rad: 200, alive: true, classified: false, deadTimer: 0 },
-        { id: 1, x: 24900, y: 12600, hp: 100, hostile: true,  rad: 200, alive: true, classified: true,  deadTimer: 0 },
-        { id: 2, x: 37500, y: 12500, hp: 100, hostile: true,  rad: 200, alive: true, classified: true,  deadTimer: 0 },
-        { id: 3, x: 14000, y: 7000,  hp: 100, hostile: true,  rad: 200, alive: true, classified: false, deadTimer: 0 },
-        { id: 4, x: 33000, y: 18500, hp: 100, hostile: true,  rad: 200, alive: true, classified: false, deadTimer: 0 }
+        { id: 0, x: 12500, y: 12500, hp: 100, hostile: false, rad: 200, alive: true, deadTimer: 0 },
+        { id: 1, x: 24900, y: 12600, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
+        { id: 2, x: 37500, y: 12500, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
+        { id: 3, x: 14000, y: 7000,  hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
+        { id: 4, x: 33000, y: 18500, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 }
       ];
       demoWorld = {
-        lastTickMs: performance.now(),
-        step: 1,
-        nextTargetId: 5,
-        migratedOut: [0, 0],
-        migratedIn: [0, 0],
-        drones,
-        targets
+        lastTickMs: performance.now(), step: 1, cpCount: 0, cpStep: 0,
+        migratedOut: [0, 0], migratedIn: [0, 0],
+        drones, targets, events: [[], []], seq: 1
       };
     }
 
     function stepDemoWorld(nowMs) {
       if (!demoWorld) initDemoWorld();
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - demoWorld.lastTickMs) * 0.001));
+      const dt = Math.min(0.05, Math.max(0.005, (nowMs - demoWorld.lastTickMs) * 0.001));
       demoWorld.lastTickMs = nowMs;
       demoWorld.step++;
+      if (demoWorld.step % 50 === 0) {
+        demoWorld.cpCount++;
+        demoWorld.cpStep = demoWorld.step;
+        demoWorld.events[0].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'CHECKPOINT', msg: `Checkpoint #${demoWorld.cpCount} saved & synced (Step ${demoWorld.step})` });
+      }
 
-      const drones = demoWorld.drones;
-      const targets = demoWorld.targets;
-
-      // 1. Remove dead enemies after 2.5s and spawn a brand-new enemy at a DIFFERENT location
-      for (let i = targets.length - 1; i >= 0; i--) {
-        const t = targets[i];
+      const { drones, targets } = demoWorld;
+      for (const t of targets) {
         if (!t.alive) {
           t.deadTimer += dt;
-          if (t.deadTimer >= 2.5) {
-            const wasHostile = t.hostile;
-            targets.splice(i, 1);
-            if (wasHostile) {
-              // Spawn new enemy at a fresh distant coordinate (never the same spot)
-              let nx = 3000 + Math.random() * 44000;
-              let ny = 2500 + Math.random() * 20000;
-              if (Math.hypot(nx - t.x, ny - t.y) < 5000) {
-                nx = (t.x + 17000) % 44000 + 3000;
-                ny = (t.y + 9000) % 19000 + 3000;
-              }
-              targets.push({
-                id: demoWorld.nextTargetId++,
-                x: nx, y: ny, hp: 100, hostile: true, rad: 200,
-                alive: true, classified: false, deadTimer: 0
-              });
-            }
+          if (t.deadTimer > 3.5) {
+            t.alive = true; t.hp = 100; t.deadTimer = 0;
           }
         }
       }
-
-      // 2. Release drones whose combat/inspection target is dead -> return to PATROL or RECON
-      for (const dr of drones) {
-        if ((dr.st === 8 || dr.st === 7) && dr.ft >= 0) {
-          const tgt = targets.find(t => t.id === dr.ft);
-          if (!tgt || !tgt.alive || (!tgt.hostile && tgt.classified && dr.st === 8)) {
-            dr.st = (dr.id % 5 === 0) ? 6 : 1;
-            dr.ft = -1;
-            dr.wx = 2000 + Math.random() * 46000;
-            dr.wy = 2000 + Math.random() * 21000;
-          }
-        }
-      }
-
-      // 3. Assign free patrol/recon drones to newly discovered or under-strength enemies
-      for (const t of targets) {
-        if (!t.alive) continue;
-        if (!t.classified) {
-          const hasInspector = drones.some(d => d.st === 7 && d.ft === t.id);
-          if (!hasInspector) {
-            let best = null, bestD = 3500;
-            for (const d of drones) {
-              if (d.st !== 1 && d.st !== 6) continue;
-              const dist = Math.hypot(d.x - t.x, d.y - t.y);
-              if (dist < bestD) { bestD = dist; best = d; }
-            }
-            if (best) {
-              best.st = 7; best.ft = t.id; best.wx = t.x; best.wy = t.y;
-            }
-          }
-        } else if (t.hostile) {
-          const attackers = drones.filter(d => d.st === 8 && d.ft === t.id && d.hp >= 40);
-          const needed = Math.max(1, Math.ceil(1.5 * (t.hp / 100)));
-          if (attackers.length < needed) {
-            let best = null, bestD = Infinity;
-            for (const d of drones) {
-              if ((d.st !== 1 && d.st !== 6) || d.hp < 40) continue;
-              const dist = Math.hypot(d.x - t.x, d.y - t.y);
-              if (dist < bestD) { bestD = dist; best = d; }
-            }
-            if (best) {
-              best.st = 8; best.ft = t.id; best.wx = t.x; best.wy = t.y;
-            }
-          }
-        }
-      }
-
-      // 4. Update kinematics, threat/EVADE, inspection, combat (-50 HP, 10% miss), and migration
       for (const dr of drones) {
         if (dr.st === 5) continue;
-
         dr.cooldown = Math.max(0, dr.cooldown - dt);
-        dr.bat = Math.max(5, dr.bat - 0.02 * dt);
-
-        // Threat & enemy return-fire check
-        let maxThreat = 0, nearestEnemy = null;
-        for (const t of targets) {
-          if (!t.alive || !t.hostile) continue;
-          const dist = Math.hypot(dr.x - t.x, dr.y - t.y);
-          if (dist <= t.rad) {
-            const p = 1 - dist / t.rad;
-            if (p > maxThreat) { maxThreat = p; nearestEnemy = t; }
-          }
-        }
-        if (nearestEnemy) {
-          dr.hp = Math.max(0, dr.hp - (6 + 10 * maxThreat) * dt);
-          if (dr.hp <= 0) {
-            dr.st = 5; dr.vx = 0; dr.vy = 0; dr.ft = -1; dr.thr = 1;
-            continue;
-          }
-        }
-        const hpPen = dr.hp < 40 ? ((40 - dr.hp) / 40) * 0.4 : 0;
-        dr.thr = Math.min(1, maxThreat + hpPen);
-
-        if (nearestEnemy && (dr.thr >= 0.8 || (dr.hp < 40 && maxThreat > 0.2))) {
-          dr.st = 9; dr.ft = -1;
-          const ax = dr.x - nearestEnemy.x, ay = dr.y - nearestEnemy.y;
-          const al = Math.max(1, Math.hypot(ax, ay));
-          dr.wx = Math.max(500, Math.min(WORLD_W - 500, dr.x + (ax / al) * 500));
-          dr.wy = Math.max(500, Math.min(WORLD_H - 500, dr.y + (ay / al) * 500));
-        } else if (dr.st === 9 && dr.thr < 0.25) {
-          dr.st = 1;
-          dr.hp = Math.min(100, dr.hp + 15); // Field repair once clear of danger for continuous demo
+        const dx = dr.wx - dr.x, dy = dr.wy - dr.y, dist = Math.hypot(dx, dy);
+        if (dr.st === 8 && dist < 135 && dist > 1) {
+          const tx = -dy / dist, ty = dx / dist;
+          const rc = (dist - 105) * 0.03;
+          dr.vx = (tx + (dx / dist) * rc) * 32;
+          dr.vy = (ty + (dy / dist) * rc) * 32;
+        } else if (dist > 25) {
+          dr.vx = (dx / dist) * 45;
+          dr.vy = (dy / dist) * 45;
+        } else {
           dr.wx = 2000 + Math.random() * 46000;
           dr.wy = 2000 + Math.random() * 21000;
         }
+        dr.x = Math.max(200, Math.min(WORLD_W - 200, dr.x + dr.vx * dt));
+        dr.y = Math.max(200, Math.min(WORLD_H - 200, dr.y + dr.vy * dt));
 
-        // Waypoint tracking for inspection & combat
-        if ((dr.st === 7 || dr.st === 8) && dr.ft >= 0) {
+        if (dr.st === 8 && dr.ft >= 0 && dr.cooldown <= 0) {
           const tgt = targets.find(t => t.id === dr.ft && t.alive);
-          if (tgt) {
-            dr.wx = tgt.x; dr.wy = tgt.y;
-            const dTgt = Math.hypot(tgt.x - dr.x, tgt.y - dr.y);
-            if (dr.st === 7 && dTgt <= 40) {
-              tgt.classified = true;
-              if (tgt.hostile && dr.hp >= 40) {
-                dr.st = 8; // Autonomous switch: inspect -> eliminate!
-              } else {
-                dr.st = 1; dr.ft = -1;
-                dr.wx = 2000 + Math.random() * 46000;
-                dr.wy = 2000 + Math.random() * 21000;
-              }
-            } else if (dr.st === 8 && tgt.hostile && dTgt <= 150 && dr.cooldown <= 0) {
-              dr.cooldown = 1.5;
-              if (Math.random() >= 0.1) { // 90% hit, 10% miss
-                tgt.hp = Math.max(0, tgt.hp - 50);
-                if (tgt.hp <= 0) tgt.alive = false;
-              }
+          if (tgt && Math.hypot(dr.x - tgt.x, dr.y - tgt.y) <= 155) {
+            dr.cooldown = 2.0;
+            tgt.hp = Math.max(0, tgt.hp - 50);
+            if (tgt.hp <= 0) {
+              tgt.alive = false;
+              demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'KILL', msg: `Enemy #${tgt.id} eliminated by Drone #${dr.id} (2/2 hits)` });
+            } else {
+              demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'COMBAT', msg: `Drone #${dr.id} hit Enemy #${tgt.id} (-50 HP)` });
             }
           }
         }
-
-        // Move toward waypoint at realistic ~45 m/s (orbit gently at 110m when firing)
-        const dx = dr.wx - dr.x, dy = dr.wy - dr.y;
-        const dist = Math.hypot(dx, dy);
-        const speed = dr.st === 9 ? 54 : 45;
-        if (dr.st === 8 && dist < 120 && dist > 1) {
-          // Orbit target at ~110m firing distance
-          const tx = -dy / dist, ty = dx / dist;
-          const radial = (dist - 105) * 0.02;
-          dr.vx = (tx + (dx / dist) * radial) * 38;
-          dr.vy = (ty + (dy / dist) * radial) * 38;
-          dr.x += dr.vx * dt;
-          dr.y += dr.vy * dt;
-        } else if (dist > 25) {
-          dr.vx = (dx / dist) * speed;
-          dr.vy = (dy / dist) * speed;
-          dr.x += dr.vx * dt;
-          dr.y += dr.vy * dt;
-        } else if (dr.st === 1 || dr.st === 6) {
-          dr.wx = 2000 + Math.random() * 46000;
-          dr.wy = 2000 + Math.random() * 21000;
-        }
-
-        dr.x = Math.max(100, Math.min(WORLD_W - 100, dr.x));
-        dr.y = Math.max(100, Math.min(WORLD_H - 100, dr.y));
-
-        // Cross-boundary MPI migration simulation with +/- 250m buffer
-        if (dr.rank === 0 && dr.x >= BOUNDARY_X + 250) {
-          dr.rank = 1;
-          demoWorld.migratedOut[0]++;
-          demoWorld.migratedIn[1]++;
-        } else if (dr.rank === 1 && dr.x < BOUNDARY_X - 250) {
-          dr.rank = 0;
-          demoWorld.migratedOut[1]++;
-          demoWorld.migratedIn[0]++;
+        if (dr.rank === 0 && dr.x >= BOUNDARY_X + HANDOFF_MARGIN) {
+          dr.rank = 1; demoWorld.migratedOut[0]++; demoWorld.migratedIn[1]++;
+          demoWorld.events[1].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'MIGRATE', msg: `Accepted Drone #${dr.id} (HP ${Math.round(dr.hp)}%) from Node 0` });
+        } else if (dr.rank === 1 && dr.x < BOUNDARY_X - HANDOFF_MARGIN) {
+          dr.rank = 0; demoWorld.migratedOut[1]++; demoWorld.migratedIn[0]++;
+          demoWorld.events[0].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'MIGRATE', msg: `Accepted Drone #${dr.id} (HP ${Math.round(dr.hp)}%) from Node 1` });
         }
       }
 
-      // Build per-rank snapshots
       for (const r of [0, 1]) {
-        const rankDrones = drones.filter(d => d.rank === r);
-        const rankTargets = targets.filter(t => (r === 0 ? t.x < BOUNDARY_X : t.x >= BOUNDARY_X));
-        const rankTracks = targets
-          .filter(t => t.alive && (t.classified || drones.some(d => d.st !== 5 && Math.hypot(d.x - t.x, d.y - t.y) < 1200)))
-          .map(t => ({ id: t.id, x: t.x, y: t.y, conf: t.classified ? 0.96 : 0.72, cls: t.classified, hostile: t.hostile, alive: t.alive }));
+        const rd = drones.filter(d => d.rank === r);
+        const obs = [];
+        for (const t of targets) {
+          if (!t.alive) continue;
+          for (let k = 0; k < 3; k++) {
+            obs.push({ tid: t.id, r, x: t.x + (Math.random() - 0.5) * 26, y: t.y + (Math.random() - 0.5) * 26 });
+          }
+        }
         nodeData[r] = {
-          step: demoWorld.step, rank: r, peer_state: 'HEALTHY', autonomous_mode: false,
+          step: demoWorld.step, rank: r, mpi_ranks: 2, omp_threads: 4,
+          checkpoint_step: demoWorld.cpStep, checkpoint_count: demoWorld.cpCount,
+          peer_state: 'HEALTHY', autonomous_mode: false,
           migrated_out: demoWorld.migratedOut[r], migrated_in: demoWorld.migratedIn[r],
-          active_drones: rankDrones.filter(d => d.st !== 5).length,
-          drones: rankDrones,
-          targets: rankTargets,
-          tracks: rankTracks
+          active_drones: rd.filter(d => d.st !== 5).length,
+          drones: rd,
+          targets: targets.map(t => ({ ...t, firing_at_drone: (t.alive && t.hostile && rd[0]) ? rd[0].id : -1 })),
+          tracks: targets.filter(t => t.alive).map(t => ({ id: t.id, x: t.x, y: t.y, conf: 0.96, cls: true, hostile: t.hostile, alive: true })),
+          observations: obs,
+          events: demoWorld.events[r].slice(-12)
         };
       }
     }
 
     async function pollRank(rank) {
-      if (demoMode || pollingRank[rank]) return;
+      if (demoMode || paused || pollingRank[rank]) return;
       pollingRank[rank] = true;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 450);
+      const timer = setTimeout(() => controller.abort(), 500);
       try {
         const host = encodeURIComponent(nodeHosts[rank] || 'localhost').replace(/%3A/g, ':');
         const res = await fetch(`http://${host}:${8080 + rank}/state`, {
@@ -735,38 +1356,150 @@
           lastSimMsByRank[rank] = performance.now();
         }
       } catch (_) {
-        // Stale or unreachable node does not block the peer node
+        // Peer unreachable does not disrupt local rendering
       } finally {
         clearTimeout(timer);
         pollingRank[rank] = false;
       }
     }
 
-    function pollNodes() {
-      if (demoMode) return; // Demo mode updates smoothly at 60 FPS inside render()
-      pollRank(0);
-      pollRank(1);
-    }
-    setInterval(pollNodes, 80);
+    setInterval(() => {
+      if (!demoMode && !paused) {
+        pollRank(0);
+        pollRank(1);
+      }
+    }, 90);
 
-    function worldToScreen(wx, wy, pxPerM) {
-      return {
-        sx: viewW * 0.5 + (wx - camX) * pxPerM,
-        sy: viewH * 0.5 + (wy - camY) * pxPerM
-      };
+    // Canvas drawing helpers
+    function drawPill(x, y, text, bg, border, fg, align = 'center') {
+      ctx.save();
+      ctx.font = '600 11px Inter, -apple-system, sans-serif';
+      const padX = 8, h = 20;
+      const tw = ctx.measureText(text).width;
+      const w = tw + padX * 2;
+      const rx = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
+      ctx.fillStyle = bg;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(rx, y - h / 2, w, h, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, rx + padX, y + 0.5);
+      ctx.restore();
+    }
+
+    function drawAirspaceGrid(level, pxPerM, autonomous) {
+      const tl = worldToScreen(0, 0, pxPerM);
+      const midTop = worldToScreen(BOUNDARY_X, 0, pxPerM);
+      const br = worldToScreen(WORLD_W, WORLD_H, pxPerM);
+
+      // Subtle aviation sector tints: Blue (West / Node 0), Emerald (East / Node 1)
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.065)';
+      ctx.fillRect(tl.sx, tl.sy, midTop.sx - tl.sx, br.sy - tl.sy);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.065)';
+      ctx.fillRect(midTop.sx, tl.sy, br.sx - midTop.sx, br.sy - tl.sy);
+
+      // Adaptive coordinate grid
+      const stepM = level.gridM;
+      const minWX = Math.max(0, Math.floor((camX - (viewW * 0.55) / pxPerM) / stepM) * stepM);
+      const maxWX = Math.min(WORLD_W, Math.ceil((camX + (viewW * 0.55) / pxPerM) / stepM) * stepM);
+      const minWY = Math.max(0, Math.floor((camY - (viewH * 0.55) / pxPerM) / stepM) * stepM);
+      const maxWY = Math.min(WORLD_H, Math.ceil((camY + (viewH * 0.55) / pxPerM) / stepM) * stepM);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.085)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = minWX; gx <= maxWX; gx += stepM) {
+        const sx = worldToScreen(gx, 0, pxPerM).sx;
+        ctx.moveTo(sx, Math.max(0, tl.sy));
+        ctx.lineTo(sx, Math.min(viewH, br.sy));
+      }
+      for (let gy = minWY; gy <= maxWY; gy += stepM) {
+        const sy = worldToScreen(0, gy, pxPerM).sy;
+        ctx.moveTo(Math.max(0, tl.sx), sy);
+        ctx.lineTo(Math.min(viewW, br.sx), sy);
+      }
+      ctx.stroke();
+
+      // Axis labels along bottom and right-safe edge
+      ctx.fillStyle = 'rgba(158, 176, 198, 0.58)';
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      const labelY = Math.min(viewH - 8, br.sy + 14);
+      for (let gx = minWX; gx <= maxWX; gx += stepM) {
+        const sx = worldToScreen(gx, 0, pxPerM).sx;
+        if (sx < 40 || sx > viewW - 30) continue;
+        const txt = gx >= 1000 && gx % 1000 === 0 ? `${gx / 1000} km` : `${gx} m`;
+        ctx.fillText(txt, sx, labelY);
+      }
+      ctx.textAlign = 'right';
+      for (let gy = minWY; gy <= maxWY; gy += stepM) {
+        const sy = worldToScreen(0, gy, pxPerM).sy;
+        if (sy < 65 || sy > viewH - 65) continue;
+        const txt = gy >= 1000 && gy % 1000 === 0 ? `${gy / 1000} km` : `${gy} m`;
+        ctx.fillText(txt, viewW - 8, sy + 3);
+      }
+      ctx.textAlign = 'start';
+
+      // World outline
+      ctx.strokeStyle = '#2a3b52';
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(tl.sx, tl.sy, br.sx - tl.sx, br.sy - tl.sy);
+
+      // +/- 250 m Handoff hysteresis corridor
+      const hzL = worldToScreen(BOUNDARY_X - HANDOFF_MARGIN, 0, pxPerM);
+      const hzR = worldToScreen(BOUNDARY_X + HANDOFF_MARGIN, WORLD_H, pxPerM);
+      ctx.fillStyle = autonomous ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.08)';
+      ctx.fillRect(hzL.sx, Math.max(0, tl.sy), Math.max(6, hzR.sx - hzL.sx), Math.min(viewH, br.sy) - Math.max(0, tl.sy));
+
+      // Center MPI Partition Line X = 25 km
+      ctx.strokeStyle = autonomous ? '#ef4444' : '#f59e0b';
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(midTop.sx, Math.max(0, tl.sy));
+      ctx.lineTo(midTop.sx, Math.min(viewH, br.sy));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Clean floating sector badges clear of top toolbar & tour banner
+      const topPillY = Math.max(tourActive ? 132 : 66, tl.sy + 18);
+      if (midTop.sx > 180 && midTop.sx < viewW - 180) {
+        drawPill(
+          midTop.sx,
+          topPillY,
+          autonomous ? 'Border frozen — autonomous mode' : 'MPI boundary · X = 25 km (±250 m handoff)',
+          'rgba(18, 27, 38, 0.92)',
+          autonomous ? '#ef4444' : '#f59e0b',
+          autonomous ? '#fca5a5' : '#fcd34d',
+          'center'
+        );
+      }
+      if (level.pct <= 50) {
+        const leftMid = Math.max(110, (Math.max(0, tl.sx) + Math.min(viewW, midTop.sx)) * 0.5);
+        const rightMid = Math.min(viewW - 110, (Math.max(0, midTop.sx) + Math.min(viewW, br.sx)) * 0.5);
+        if (midTop.sx > 220) {
+          drawPill(leftMid, topPillY, 'West Sector A · Node 0 (Rank 0)', 'rgba(18, 27, 38, 0.88)', 'rgba(59, 130, 246, 0.65)', '#93c5fd');
+        }
+        if (viewW - midTop.sx > 220) {
+          drawPill(rightMid, topPillY, 'East Sector B · Node 1 (Rank 1)', 'rgba(18, 27, 38, 0.88)', 'rgba(16, 185, 129, 0.65)', '#6ee7b7');
+        }
+      }
     }
 
     function drawQuadcopter(sx, sy, angle, color, status, zoomPct, animTime, isTracked) {
-      const scale = zoomPct >= 150 ? 1.85 : zoomPct >= 125 ? 1.38 : zoomPct >= 100 ? 1.05 : 0.72;
+      const scale = zoomPct >= 150 ? 1.8 : zoomPct >= 125 ? 1.35 : zoomPct >= 100 ? 1.05 : 0.72;
       ctx.save();
       ctx.translate(sx, sy);
 
-      // Selection reticle on tracked drone
       if (isTracked) {
-        const b = 15 * scale;
-        const c = 5 * scale;
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
-        ctx.lineWidth = 1.6;
+        const b = 16 * scale, c = 5 * scale;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(-b, -b + c); ctx.lineTo(-b, -b); ctx.lineTo(-b + c, -b);
         ctx.moveTo(b - c, -b); ctx.lineTo(b, -b); ctx.lineTo(b, -b + c);
@@ -776,523 +1509,519 @@
       }
 
       ctx.rotate(angle);
-      const isFailed = (status === 5);
+      const isFailed = status === 5;
+      const arm = 8.6 * scale;
+      const pods = [[arm, -arm * 0.85], [arm, arm * 0.85], [-arm, -arm * 0.85], [-arm, arm * 0.85]];
 
-      // Soft ground shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(2 * scale, 4 * scale, 10 * scale, 7 * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4 Carbon X-Arms
-      const arm = 8.8 * scale;
-      const pods = [
-        [arm, -arm * 0.85], [arm, arm * 0.85],
-        [-arm, -arm * 0.85], [-arm, arm * 0.85]
-      ];
       ctx.strokeStyle = isFailed ? '#475569' : '#cbd5e1';
-      ctx.lineWidth = Math.max(1.5, 2.2 * scale);
-      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.4, 2.0 * scale);
       ctx.beginPath();
       ctx.moveTo(pods[0][0], pods[0][1]); ctx.lineTo(pods[3][0], pods[3][1]);
       ctx.moveTo(pods[1][0], pods[1][1]); ctx.lineTo(pods[2][0], pods[2][1]);
       ctx.stroke();
 
-      // 4 Rotor discs + spinning blades
-      const rotorR = 4.6 * scale;
+      const rotorR = 4.4 * scale;
       for (let i = 0; i < 4; i++) {
         const [rx, ry] = pods[i];
-        // Translucent spinning disc
-        ctx.fillStyle = isFailed ? 'rgba(100,116,139,0.2)' : 'rgba(148, 163, 184, 0.22)';
-        ctx.strokeStyle = isFailed ? 'rgba(100,116,139,0.45)' : 'rgba(226, 232, 240, 0.55)';
-        ctx.lineWidth = Math.max(0.8, 1.0 * scale);
+        ctx.fillStyle = isFailed ? 'rgba(100,116,139,0.2)' : 'rgba(148,163,184,0.2)';
+        ctx.strokeStyle = isFailed ? 'rgba(100,116,139,0.45)' : 'rgba(226,232,240,0.5)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(rx, ry, rotorR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // Spinning propeller cross (paused on FAILED or prefers-reduced-motion)
         if (zoomPct >= 100) {
-          const spin = (isFailed || reducedMotion) ? (i * 0.7) : (animTime * (i % 2 === 0 ? 18 : -18) + i);
-          ctx.strokeStyle = isFailed ? '#64748b' : 'rgba(241, 245, 249, 0.85)';
-          ctx.lineWidth = Math.max(1, 1.2 * scale);
+          const spin = (isFailed || reducedMotion || paused) ? i * 0.7 : (animTime * (i % 2 === 0 ? 14 : -14) + i);
+          ctx.strokeStyle = isFailed ? '#64748b' : 'rgba(241,245,249,0.85)';
           ctx.beginPath();
-          ctx.moveTo(rx + Math.cos(spin) * rotorR * 0.85, ry + Math.sin(spin) * rotorR * 0.85);
-          ctx.lineTo(rx - Math.cos(spin) * rotorR * 0.85, ry - Math.sin(spin) * rotorR * 0.85);
+          ctx.moveTo(rx + Math.cos(spin) * rotorR * 0.8, ry + Math.sin(spin) * rotorR * 0.8);
+          ctx.lineTo(rx - Math.cos(spin) * rotorR * 0.8, ry - Math.sin(spin) * rotorR * 0.8);
           ctx.stroke();
         }
-
-        // Motor hub
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 1.5 * scale, 0, Math.PI * 2);
-        ctx.fill();
       }
 
-      // Central aerodynamic body (hex-fuselage pointing +X)
+      // Fuselage
       ctx.fillStyle = isFailed ? '#475569' : color;
       ctx.strokeStyle = '#f8fafc';
-      ctx.lineWidth = Math.max(0.9, 1.1 * scale);
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(8.5 * scale, 0);
-      ctx.lineTo(3.5 * scale, -4.2 * scale);
-      ctx.lineTo(-6.2 * scale, -3.4 * scale);
-      ctx.lineTo(-7.5 * scale, 0);
-      ctx.lineTo(-6.2 * scale, 3.4 * scale);
-      ctx.lineTo(3.5 * scale, 4.2 * scale);
+      ctx.moveTo(8 * scale, 0);
+      ctx.lineTo(3 * scale, -4 * scale);
+      ctx.lineTo(-6 * scale, -3.2 * scale);
+      ctx.lineTo(-7.2 * scale, 0);
+      ctx.lineTo(-6 * scale, 3.2 * scale);
+      ctx.lineTo(3 * scale, 4 * scale);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      // Inner cockpit/sensor core
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.ellipse(0.5 * scale, 0, 3.6 * scale, 2.2 * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Nose camera lens + directional navigation LEDs
-      if (!isFailed) {
-        ctx.fillStyle = status === 8 ? '#fef08a' : '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(6.6 * scale, 0, 1.8 * scale, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Tail status LED
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(-6.0 * scale, 0, 1.2 * scale, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Red X over failed drone
+      if (isFailed) {
         ctx.strokeStyle = '#ef4444';
         ctx.lineWidth = 2 * scale;
         ctx.beginPath();
         ctx.moveTo(-6 * scale, -6 * scale); ctx.lineTo(6 * scale, 6 * scale);
         ctx.moveTo(6 * scale, -6 * scale); ctx.lineTo(-6 * scale, 6 * scale);
         ctx.stroke();
+      } else {
+        ctx.fillStyle = status === 8 ? '#fef08a' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(6 * scale, 0, 1.7 * scale, 0, Math.PI * 2);
+        ctx.fill();
       }
-
       ctx.restore();
     }
 
-    function drawHumanTarget(sx, sy, target, zoomPct, aimAngle) {
-      const isHostile = target.hostile;
-      const alive = target.alive;
-      const scale = zoomPct >= 150 ? 1.75 : zoomPct >= 125 ? 1.35 : zoomPct >= 100 ? 1.05 : 0.78;
-
+    function drawTarget(sx, sy, t, zoomPct) {
       ctx.save();
       ctx.translate(sx, sy);
 
-      if (!alive) {
+      if (!t.alive) {
+        const r = zoomPct >= 100 ? 11 : 7;
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
         ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(-7 * scale, -7 * scale); ctx.lineTo(7 * scale, 7 * scale);
-        ctx.moveTo(7 * scale, -7 * scale); ctx.lineTo(-7 * scale, 7 * scale);
-        ctx.stroke();
-        ctx.restore();
-        return;
-      }
-
-      // Strategic 25%-50% compact human badge
-      if (zoomPct < 75) {
-        const r = zoomPct === 25 ? 5.5 : 7.5;
-        ctx.fillStyle = isHostile ? '#dc2626' : '#3b82f6';
-        ctx.strokeStyle = isHostile ? '#fca5a5' : '#bfdbfe';
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        // Tiny head + shoulders icon inside badge
-        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(0, -r * 0.28, r * 0.26, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(0, r * 0.55, r * 0.48, Math.PI, 0);
-        ctx.fill();
+        ctx.moveTo(-r * 0.65, -r * 0.65); ctx.lineTo(r * 0.65, r * 0.65);
+        ctx.moveTo(r * 0.65, -r * 0.65); ctx.lineTo(-r * 0.65, r * 0.65);
+        ctx.stroke();
+        if (zoomPct >= 50) {
+          drawPill(0, -r - 12, `Enemy #${t.id} · Eliminated`, 'rgba(127, 29, 29, 0.9)', '#ef4444', '#fecaca');
+        }
         ctx.restore();
         return;
       }
 
-      // Detailed Human Figure (>= 75%)
-      // Ground shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-      ctx.beginPath();
-      ctx.ellipse(0, 12 * scale, 8 * scale, 3 * scale, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      const bodyColor = isHostile ? '#ef4444' : '#38bdf8';
-      const darkColor = isHostile ? '#991b1b' : '#1d4ed8';
-      const outline = isHostile ? '#fecaca' : '#e0f2fe';
-
-      // Legs
-      ctx.strokeStyle = darkColor;
-      ctx.lineWidth = 2.8 * scale;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-2.5 * scale, 3 * scale); ctx.lineTo(-4.5 * scale, 11.5 * scale);
-      ctx.moveTo(2.5 * scale, 3 * scale);  ctx.lineTo(4.5 * scale, 11.5 * scale);
-      ctx.stroke();
-
-      // Torso / tactical vest
-      ctx.fillStyle = bodyColor;
-      ctx.strokeStyle = outline;
-      ctx.lineWidth = 1.0 * scale;
-      ctx.beginPath();
-      ctx.roundRect(-4.8 * scale, -5.5 * scale, 9.6 * scale, 9.5 * scale, 2.5 * scale);
-      ctx.fill();
-      ctx.stroke();
-
-      // Head (+ tactical helmet brim for hostile)
-      ctx.fillStyle = isHostile ? '#fca5a5' : '#fde68a';
-      ctx.beginPath();
-      ctx.arc(0, -9.2 * scale, 3.6 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      if (isHostile) {
-        ctx.fillStyle = '#7f1d1d';
+      if (!t.hostile) {
+        // Civilian hexagon with "i" icon (distinct shape, not color alone)
+        const r = zoomPct >= 100 ? 11 : 7.5;
+        ctx.fillStyle = '#4f46e5';
+        ctx.strokeStyle = '#c7d2fe';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(0, -9.8 * scale, 3.9 * scale, Math.PI, 0);
-        ctx.fill();
-      }
-
-      // Arms & Weapon (hostile aims rifle toward nearest drone; civilian stands neutral)
-      if (isHostile) {
-        const dirX = Math.cos(aimAngle);
-        const dirY = Math.sin(aimAngle);
-        // Aiming arms
-        ctx.strokeStyle = bodyColor;
-        ctx.lineWidth = 2.2 * scale;
-        ctx.beginPath();
-        ctx.moveTo(0, -3 * scale);
-        ctx.lineTo(dirX * 8 * scale, -3 * scale + dirY * 6 * scale);
-        ctx.stroke();
-
-        // Rifle barrel
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 2.0 * scale;
-        ctx.beginPath();
-        ctx.moveTo(dirX * 2 * scale, -3 * scale + dirY * 1.5 * scale);
-        ctx.lineTo(dirX * 14 * scale, -3 * scale + dirY * 11 * scale);
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = bodyColor;
-        ctx.lineWidth = 2.2 * scale;
-        ctx.beginPath();
-        ctx.moveTo(-4.5 * scale, -4 * scale); ctx.lineTo(-7.5 * scale, 2.5 * scale);
-        ctx.moveTo(4.5 * scale, -4 * scale);  ctx.lineTo(7.5 * scale, 2.5 * scale);
-        ctx.stroke();
-      }
-
-      // Enemy HP Bar & Label
-      if (zoomPct >= 100) {
-        const bw = 28, bh = 4;
-        const barY = -18 * scale;
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(-bw / 2, barY, bw, bh);
-        ctx.fillStyle = isHostile ? (target.hp > 50 ? '#ef4444' : '#f97316') : '#38bdf8';
-        ctx.fillRect(-bw / 2, barY, bw * Math.max(0, Math.min(1, target.hp / 100)), bh);
-
-        if (zoomPct >= 125) {
-          ctx.fillStyle = isHostile ? '#fca5a5' : '#bae6fd';
-          ctx.font = 'bold 10px monospace';
-          ctx.textAlign = 'center';
-          const tag = isHostile ? `ENEMY #${target.id} (${Math.round(target.hp)} HP)` : `CIVILIAN #${target.id}`;
-          ctx.fillText(tag, 0, barY - 4);
-          ctx.textAlign = 'start';
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k - Math.PI / 6;
+          const hx = Math.cos(a) * r, hy = Math.sin(a) * r;
+          if (k === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
         }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${Math.round(r * 1.1)}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('i', 0, 0.5);
+        if (zoomPct >= 75) {
+          drawPill(0, -r - 13, `Civilian #${t.id} (Safe)`, 'rgba(30, 27, 75, 0.88)', '#818cf8', '#e0e7ff');
+        }
+        ctx.restore();
+        return;
       }
 
+      // Hostile enemy marker + human silhouette + HP bar
+      const r = zoomPct >= 125 ? 13 : zoomPct >= 75 ? 10 : 6.5;
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.28, r * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, r * 0.55, r * 0.48, Math.PI, 0);
+      ctx.fill();
+
+      if (zoomPct >= 75) {
+        const bw = 34, bh = 4, by = -r - 9;
+        ctx.fillStyle = '#0c1219';
+        ctx.fillRect(-bw / 2, by, bw, bh);
+        ctx.fillStyle = t.hp > 50 ? '#ef4444' : '#f59e0b';
+        ctx.fillRect(-bw / 2, by, bw * Math.max(0, Math.min(1, t.hp / 100)), bh);
+      }
+      if (zoomPct >= 100) {
+        drawPill(0, -r - 22, `Hostile #${t.id} · ${Math.round(t.hp)} HP`, 'rgba(127, 29, 29, 0.88)', '#ef4444', '#fee2e2');
+      }
       ctx.restore();
     }
 
-    function drawFiringTrajectory(x1, y1, x2, y2, isEnemyFire, animTime) {
-      const dx = x2 - x1, dy = y2 - y1;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 2) return;
+    function drawFireBeam(x1, y1, x2, y2, isEnemy, animTime) {
+      const dx = x2 - x1, dy = y2 - y1, dist = Math.hypot(dx, dy);
+      if (dist < 4) return;
       const ux = dx / dist, uy = dy / dist;
-
       ctx.save();
-
-      // 1. Soft outer glow beam
-      ctx.strokeStyle = isEnemyFire ? 'rgba(239, 68, 68, 0.22)' : 'rgba(251, 146, 60, 0.28)';
-      ctx.lineWidth = isEnemyFire ? 4 : 5;
+      ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.24)' : 'rgba(245, 158, 11, 0.28)';
+      ctx.lineWidth = isEnemy ? 4 : 5;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.stroke();
 
-      // 2. Dashed ballistic trajectory line (marching ants unless reduced motion)
-      ctx.strokeStyle = isEnemyFire ? 'rgba(248, 113, 113, 0.85)' : 'rgba(253, 224, 71, 0.9)';
-      ctx.lineWidth = isEnemyFire ? 1.5 : 1.8;
-      ctx.setLineDash([7, 6]);
-      if (!reducedMotion) ctx.lineDashOffset = -animTime * 90;
+      ctx.strokeStyle = isEnemy ? '#f87171' : '#fde047';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([7, 5]);
+      if (!reducedMotion && !paused) ctx.lineDashOffset = -animTime * 70;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 3. Moving glowing tracer rounds along the trajectory
-      const numBolts = isEnemyFire ? 2 : 3;
-      for (let i = 0; i < numBolts; i++) {
-        const phase = reducedMotion
-          ? (i + 1) / (numBolts + 1)
-          : ((animTime * (isEnemyFire ? 1.6 : 2.4) + i / numBolts) % 1);
-        const bx = x1 + dx * phase;
-        const by = y1 + dy * phase;
-        const tail = Math.min(14, dist * 0.18);
-
-        ctx.strokeStyle = isEnemyFire ? '#fecaca' : '#fef9c3';
-        ctx.lineWidth = isEnemyFire ? 2.4 : 3.0;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(bx - ux * tail, by - uy * tail);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-      }
-
-      // 4. Muzzle flash at shooter + impact reticle on target
-      ctx.fillStyle = isEnemyFire ? '#f87171' : '#fde047';
+      // Arrowhead near target so firing direction is unmistakable
+      const ax = x2 - ux * 12, ay = y2 - uy * 12;
+      ctx.fillStyle = isEnemy ? '#f87171' : '#fde047';
       ctx.beginPath();
-      ctx.arc(x1 + ux * 6, y1 + uy * 6, isEnemyFire ? 3 : 3.8, 0, Math.PI * 2);
+      ctx.moveTo(x2 - ux * 5, y2 - uy * 5);
+      ctx.lineTo(ax - uy * 4.5, ay + ux * 4.5);
+      ctx.lineTo(ax + uy * 4.5, ay - ux * 4.5);
+      ctx.closePath();
       ctx.fill();
-
-      const pulseR = reducedMotion ? 8 : (6 + Math.sin(animTime * 16) * 2.5);
-      ctx.strokeStyle = isEnemyFire ? 'rgba(239, 68, 68, 0.85)' : 'rgba(251, 146, 60, 0.9)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(x2, y2, pulseR, 0, Math.PI * 2);
-      ctx.stroke();
-
       ctx.restore();
     }
 
-    function updateSidebar(trackedDrone, tNow) {
+    function drawSensorFusion(allTracks, allObs, pxPerM, halfW, halfH, zoomPct) {
+      if (zoomPct < 50) return;
+
+      // Raw noisy crosshairs from Node 0 (blue +) and Node 1 (green +)
+      if (zoomPct >= 75) {
+        for (const ob of allObs) {
+          if (Math.abs(ob.x - camX) > halfW || Math.abs(ob.y - camY) > halfH) continue;
+          let ox = ob.x, oy = ob.y;
+          const tr = allTracks.find(t => t.id === ob.tid);
+          const p = worldToScreen(ox, oy, pxPerM);
+          let sx = p.sx, sy = p.sy;
+          // Keep noisy measurement spread visible around the fused circle at 75%-100% zoom
+          if (tr) {
+            const tp = worldToScreen(tr.x, tr.y, pxPerM);
+            const ddx = sx - tp.sx, ddy = sy - tp.sy;
+            const dpx = Math.hypot(ddx, ddy);
+            if (dpx > 0.05 && dpx < 12) {
+              const boost = 12 / dpx;
+              sx = tp.sx + ddx * boost;
+              sy = tp.sy + ddy * boost;
+            }
+          }
+          ctx.strokeStyle = ob.r === 0 ? '#60a5fa' : '#34d399';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sx - 3.5, sy - 3.5); ctx.lineTo(sx + 3.5, sy + 3.5);
+          ctx.moveTo(sx + 3.5, sy - 3.5); ctx.lineTo(sx - 3.5, sy + 3.5);
+          ctx.stroke();
+        }
+      }
+
+      // Fused consensus circle in cyan
+      for (const tr of allTracks) {
+        if (!tr.alive) continue;
+        if (Math.abs(tr.x - camX) > halfW || Math.abs(tr.y - camY) > halfH) continue;
+        const p = worldToScreen(tr.x, tr.y, pxPerM);
+        const r = zoomPct >= 125 ? 20 : zoomPct >= 100 ? 16 : 12;
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (zoomPct >= 125) {
+          drawPill(p.sx, p.sy + r + 14, `Fused track #${tr.id} · ${Math.round(tr.conf * 100)}% conf`, 'rgba(12, 74, 110, 0.88)', '#38bdf8', '#bae6fd');
+        }
+        ctx.restore();
+      }
+    }
+
+    function drawMigrationArcs(allDrones, pxPerM, nowMs, zoomPct) {
+      let labelBudget = zoomPct >= 75 ? 3 : 1;
+      for (let i = migrationEffects.length - 1; i >= 0; i--) {
+        const m = migrationEffects[i];
+        const age = nowMs - m.startMs;
+        const alpha = Math.max(0, Math.min(1, 1 - Math.max(0, age - 2200) / (m.durationMs - 2200)));
+        if (alpha <= 0.02) continue;
+
+        const live = allDrones.find(d => d.id === m.id);
+        const p1 = worldToScreen(m.fromX, m.fromY, pxPerM);
+        const p2 = worldToScreen(live ? live.x : (m.toRank === 1 ? BOUNDARY_X + 450 : BOUNDARY_X - 450), live ? live.y : m.fromY, pxPerM);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Ghost origin ring in previous node color
+        ctx.strokeStyle = m.fromRank === 0 ? '#60a5fa' : '#34d399';
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(p1.sx, p1.sy, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Gold MPI handoff arrow
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(p1.sx, p1.sy);
+        ctx.lineTo(p2.sx, p2.sy);
+        ctx.stroke();
+
+        // Arrival ring in new node color
+        const ringR = 10 + (reducedMotion ? 4 : Math.min(14, age * 0.012));
+        ctx.strokeStyle = m.toRank === 0 ? '#60a5fa' : '#34d399';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p2.sx, p2.sy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (labelBudget > 0) {
+          labelBudget--;
+          const midX = (p1.sx + p2.sx) * 0.5;
+          const midY = Math.min(p1.sy, p2.sy) - 18;
+          drawPill(
+            midX, midY,
+            `MPI handoff #${m.id}: Node ${m.fromRank} -> Node ${m.toRank} (HP ${m.hp}% kept)`,
+            'rgba(45, 30, 6, 0.92)', '#f59e0b', '#fef3c7'
+          );
+        }
+        ctx.restore();
+      }
+    }
+
+    function updateHUD(scene, trackedDrone, nowMs) {
+      const n0 = nodeData[0], n1 = nodeData[1];
+      const step = Math.max(n0 ? (n0.step || 0) : 0, n1 ? (n1.step || 0) : 0);
+      const omp = (n0 && n0.omp_threads) || (n1 && n1.omp_threads) || 4;
+      const ranks = (n0 && n0.mpi_ranks) || (n1 && n1.mpi_ranks) || 2;
+      const metaEl = document.getElementById('engineMeta');
+      if (metaEl) {
+        metaEl.textContent = `Step ${step} · 20 Hz · ${omp} OpenMP threads/node · ${ranks} MPI nodes${paused ? ' · PAUSED' : ''}${demoMode ? ' · DEMO' : ''}`;
+      }
+
       for (const r of [0, 1]) {
         const d = nodeData[r];
-        const badge = document.getElementById(`n${r}Health`);
-        const isStale = !demoMode && lastSimMsByRank[r] > 0 && (tNow - lastSimMsByRank[r]) > 1500;
-        if (!d || isStale) {
-          badge.textContent = 'OFFLINE';
-          badge.className = 'badge OFFLINE';
+        const stale = !demoMode && !paused && lastSimMsByRank[r] > 0 && (nowMs - lastSimMsByRank[r]) > 2200;
+        const stEl = document.getElementById(`n${r}Status`);
+        const statsEl = document.getElementById(`n${r}Stats`);
+        if (!d || stale) {
+          stEl.className = 'pill-value state-offline';
+          stEl.innerHTML = '<span class="status-dot"></span><span>Offline</span>';
           continue;
         }
-        badge.textContent = d.peer_state || 'HEALTHY';
-        badge.className = 'badge ' + (d.peer_state || 'HEALTHY');
-        document.getElementById(`n${r}Step`).textContent = d.step;
-        document.getElementById(`n${r}Drones`).textContent = d.active_drones;
-        document.getElementById(`n${r}Mig`).textContent = `${d.migrated_out} / ${d.migrated_in}`;
+        if (d.autonomous_mode) {
+          stEl.className = 'pill-value state-autonomous';
+          stEl.innerHTML = '<span class="status-dot"></span><span>Autonomous</span>';
+        } else {
+          stEl.className = 'pill-value state-healthy';
+          stEl.innerHTML = '<span class="status-dot"></span><span>Healthy</span>';
+        }
+        statsEl.textContent = `${d.active_drones} · ${d.migrated_out} out / ${d.migrated_in} in`;
       }
-      document.getElementById('trackedLabel').textContent = trackedDrone
-        ? `#${trackedDrone.id} (N${trackedDrone.rank}, ${STATUS_NAMES[trackedDrone.st] || 'ACT'}, ${Math.round(trackedDrone.hp)}HP)`
-        : 'None';
-      document.getElementById('camPos').textContent = `${Math.round(camX)}, ${Math.round(camY)} m`;
+
+      const cpCount = Math.max(n0 ? (n0.checkpoint_count || 0) : 0, n1 ? (n1.checkpoint_count || 0) : 0);
+      const cpStep = Math.max(n0 ? (n0.checkpoint_step || 0) : 0, n1 ? (n1.checkpoint_step || 0) : 0);
+      if (cpCount > lastCheckpointSeen) {
+        lastCheckpointSeen = cpCount;
+        cpFlashUntil = nowMs + 1400;
+      }
+      document.getElementById('cpTitle').textContent = `Checkpoint #${cpCount}`;
+      document.getElementById('cpSub').textContent = cpStep > 0 ? `Saved at step ${cpStep}` : 'Waiting for step 50';
+      document.getElementById('cpCard').classList.toggle('flash', nowMs < cpFlashUntil);
+
+      document.getElementById('mUnique').textContent = scene.uniqueCount;
+      const dupEl = document.getElementById('mDup');
+      if (scene.dupCount === 0) {
+        dupEl.textContent = 'Zero duplicates';
+        dupEl.className = 'm-val ok';
+      } else {
+        dupEl.textContent = `${scene.dupCount} in handoff`;
+        dupEl.className = 'm-val warn';
+      }
+
+      const aliveT = scene.allTargets.filter(t => t.alive).length;
+      const deadT = scene.allTargets.length - aliveT;
+      document.getElementById('mTargets').textContent = `${aliveT} alive / ${deadT} elim.`;
+      document.getElementById('mTracks').textContent = scene.allTracks.length;
+      document.getElementById('cameraReadout').textContent = `${(camX / 1000).toFixed(1)}, ${(camY / 1000).toFixed(1)} km`;
+
+      if (trackedDrone) {
+        const info = STATUS_INFO[trackedDrone.st] || STATUS_INFO[1];
+        document.getElementById('focusClearBtn').style.display = 'inline';
+        document.getElementById('focusTitle').textContent =
+          `Drone #${trackedDrone.id} · Node ${trackedDrone.rank} · ${info.short}`;
+        document.getElementById('focusBody').textContent =
+          `HP ${Math.round(trackedDrone.hp)}% · Battery ${Math.round(trackedDrone.bat)}% · Threat ${Math.round((trackedDrone.thr || 0) * 100)}%. ${info.explain}`;
+      }
     }
 
     function render(nowMs) {
+      // Schedule next frame first so any unexpected error can never freeze the loop
+      requestAnimationFrame(render);
+
       const tNow = nowMs || performance.now();
       const animTime = tNow * 0.001;
-      if (demoMode) {
+
+      if (demoMode && !paused) {
         stepDemoWorld(tNow);
       }
-      ctx.clearRect(0, 0, viewW, viewH);
 
-      const { allDrones, allTargets } = collectScene();
+      if (tourActive && !paused && (tNow - tourStageStartMs) >= 8500) {
+        applyTourStage(tourStageIdx + 1, tNow);
+      }
 
-      // Smooth dead-reckoning interpolation per node between real C++ 15 FPS snapshots
-      if (!demoMode) {
+      const scene = collectScene();
+      const { allDrones, allTargets, allTracks, allObs } = scene;
+
+      if (!paused) {
+        detectVisualEvents(allDrones, allTargets, tNow);
+      }
+
+      // Smooth dead-reckoning interpolation between live 15 FPS snapshots
+      if (!demoMode && !paused) {
         for (const dr of allDrones) {
           const ts = lastSimMsByRank[dr.rank];
           if (ts > 0 && dr.st !== 5) {
-            const dtInterp = Math.min(0.1, Math.max(0, (tNow - ts) * 0.001));
-            dr.x += dr.vx * dtInterp;
-            dr.y += dr.vy * dtInterp;
+            const dtI = Math.min(0.1, Math.max(0, (tNow - ts) * 0.001));
+            dr.x += dr.vx * dtI;
+            dr.y += dr.vy * dtI;
           }
         }
       }
 
-      // Auto-follow nearest / tracked drone seamlessly across ranks & migrations
-      let trackedDrone = trackedDroneId !== null
-        ? allDrones.find(dr => dr.id === trackedDroneId)
-        : null;
-
-      if (autoFocus && zoomIdx >= 1 && allDrones.length > 0) {
-        if (!trackedDrone || trackedDrone.st === 5) {
-          trackedDrone = findNearestDrone(allDrones, camX, camY);
-          trackedDroneId = trackedDrone ? trackedDrone.id : null;
-        }
-        if (trackedDrone) {
-          // Smooth camera follow (instant if far away so zoom switch feels snappy)
-          const dist = Math.hypot(trackedDrone.x - camX, trackedDrone.y - camY);
-          const alpha = dist > ZOOM_LEVELS[zoomIdx].spanM * 0.4 ? 1.0 : 0.22;
-          camX += (trackedDrone.x - camX) * alpha;
-          camY += (trackedDrone.y - camY) * alpha;
-        }
+      const trackedDrone = trackedDroneId !== null ? allDrones.find(d => d.id === trackedDroneId) : null;
+      if (trackedDrone && zoomIdx >= 2 && !dragging && !tourActive && !paused) {
+        camX += (trackedDrone.x - camX) * 0.14;
+        camY += (trackedDrone.y - camY) * 0.14;
       }
 
       const level = ZOOM_LEVELS[zoomIdx];
       const pxPerM = viewW / level.spanM;
       const halfW = level.spanM * 0.6;
       const halfH = (viewH / pxPerM) * 0.6;
+      const autonomous = Boolean((nodeData[0] && nodeData[0].autonomous_mode) || (nodeData[1] && nodeData[1].autonomous_mode));
 
-      // World border & X=25000m Partition Boundary
-      const topLeft = worldToScreen(0, 0, pxPerM);
-      const botRight = worldToScreen(WORLD_W, WORLD_H, pxPerM);
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(topLeft.sx, topLeft.sy, botRight.sx - topLeft.sx, botRight.sy - topLeft.sy);
+      ctx.clearRect(0, 0, viewW, viewH);
+      drawAirspaceGrid(level, pxPerM, autonomous);
 
-      const bTop = worldToScreen(BOUNDARY_X, 0, pxPerM);
-      const bBot = worldToScreen(BOUNDARY_X, WORLD_H, pxPerM);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.setLineDash([8, 6]);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(bTop.sx, bTop.sy);
-      ctx.lineTo(bBot.sx, bBot.sy);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Handoff Zone [24750, 25250] visible at >= 50%
-      if (level.pct >= 50) {
-        const hzL = worldToScreen(BOUNDARY_X - 250, 0, pxPerM);
-        const hzR = worldToScreen(BOUNDARY_X + 250, WORLD_H, pxPerM);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-        ctx.fillRect(hzL.sx, hzL.sy, hzR.sx - hzL.sx, hzR.sy - hzL.sy);
-      }
-
-      // 1. Targets (Human Figures) + Danger Radii + Enemy Counter-Fire Trajectories
+      // 1. Targets, 200 m danger radii & authoritative C++ enemy return-fire
       for (const t of allTargets) {
         if (Math.abs(t.x - camX) > halfW + t.rad || Math.abs(t.y - camY) > halfH + t.rad) continue;
         const p = worldToScreen(t.x, t.y, pxPerM);
 
-        if (t.alive && level.pct >= 50 && t.hostile) {
-          const radPx = Math.max(6, t.rad * pxPerM);
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.07)';
-          ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
-          ctx.lineWidth = 1.5;
+        if (t.alive && t.hostile && level.pct >= 50) {
+          const radPx = Math.max(8, t.rad * pxPerM);
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.075)';
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.42)';
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
           ctx.arc(p.sx, p.sy, radPx, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
-        if (t.alive && level.pct >= 150) {
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.arc(p.sx, p.sy, 35 * pxPerM, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
 
-        // Find closest live drone for hostile rifle aiming & counter-fire trajectory
-        let aimAngle = 0;
-        let closestInThreat = null, closestDist = t.rad;
-        if (t.alive && t.hostile) {
-          let anyDist = Infinity;
-          for (const dr of allDrones) {
-            if (dr.st === 5) continue;
-            const d2t = Math.hypot(dr.x - t.x, dr.y - t.y);
-            if (d2t < anyDist) {
-              anyDist = d2t;
-              aimAngle = Math.atan2(dr.y - t.y, dr.x - t.x);
-            }
-            if (d2t <= closestDist) {
-              closestDist = d2t;
-              closestInThreat = dr;
-            }
-          }
-          if (closestInThreat && level.pct >= 100) {
-            const dp = worldToScreen(closestInThreat.x, closestInThreat.y, pxPerM);
-            drawFiringTrajectory(p.sx, p.sy, dp.sx, dp.sy, true, animTime);
+        if (t.alive && t.hostile && level.pct >= 75 && t.firing_at_drone >= 0) {
+          const victim = allDrones.find(d => d.id === t.firing_at_drone && d.st !== 5);
+          if (victim) {
+            const vp = worldToScreen(victim.x, victim.y, pxPerM);
+            drawFireBeam(p.sx, p.sy, vp.sx, vp.sy, true, animTime);
           }
         }
 
-        drawHumanTarget(p.sx, p.sy, t, level.pct, aimAngle);
+        drawTarget(p.sx, p.sy, t, level.pct);
       }
 
-      // 2. Sensor Fusion Tracks (visible at >= 75%, labeled at >= 125%)
-      let totalTracks = 0;
-      for (const rank of [0, 1]) {
-        const d = nodeData[rank];
-        if (!d) continue;
-        totalTracks += (d.tracks || []).length;
-        if (level.pct >= 75) {
-          for (const tr of (d.tracks || [])) {
-            if (!tr.alive) continue;
-            if (Math.abs(tr.x - camX) > halfW || Math.abs(tr.y - camY) > halfH) continue;
-            const p = worldToScreen(tr.x, tr.y, pxPerM);
-            ctx.strokeStyle = '#22c55e';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(p.sx - 7, p.sy - 7, 14, 14);
-            if (level.pct >= 125) {
-              ctx.fillStyle = '#22c55e';
-              ctx.font = '11px monospace';
-              ctx.fillText(`Track#${tr.id} (${Math.round(tr.conf * 100)}%)`, p.sx + 10, p.sy + 18);
-            }
-          }
-        }
-      }
+      // 2. Sensor Fusion layer
+      drawSensorFusion(allTracks, allObs, pxPerM, halfW, halfH, level.pct);
 
-      // 3. Drones with Viewport Culling, LOD Quadcopter Art & Animated Firing Trajectories
-      let renderedCount = 0;
+      // 3. Drones (sector colors, combat lasers, lingering amber EVADE indicators, 3-color HP bars)
+      let evadeLabelBudget = level.pct >= 75 ? 4 : 2;
       for (const dr of allDrones) {
         if (Math.abs(dr.x - camX) > halfW || Math.abs(dr.y - camY) > halfH) continue;
-        renderedCount++;
         const p = worldToScreen(dr.x, dr.y, pxPerM);
 
-        let color = dr.rank === 0 ? '#3b82f6' : '#a855f7';
+        let color = dr.rank === 0 ? '#3b82f6' : '#10b981';
         if (dr.st === 8) color = '#f97316';
-        else if (dr.st === 9) color = '#facc15';
+        else if (dr.st === 9) color = '#f59e0b';
         else if (dr.st === 5) color = '#64748b';
 
-        // LOD 75%: Recon waypoint paths
+        // Recon / Inspection waypoint line at >= 75%
         if (level.pct >= 75 && (dr.st === 6 || dr.st === 7)) {
           const wp = worldToScreen(dr.wx, dr.wy, pxPerM);
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.3)';
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
           ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
-          ctx.moveTo(p.sx, p.sy);
-          ctx.lineTo(wp.sx, wp.sy);
+          ctx.moveTo(p.sx, p.sy); ctx.lineTo(wp.sx, wp.sy);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        // LOD >= 75%: Firing trajectory (works even across Node 0 <-> Node 1 targets!)
-        let angle = (Math.hypot(dr.vx, dr.vy) > 0.5) ? Math.atan2(dr.vy, dr.vx) : 0;
-        if (level.pct >= 75 && dr.st === 8 && dr.ft >= 0) {
+        // Combat firing trajectory at >= 50% (only when within live firing range per C++ bridge)
+        let angle = Math.hypot(dr.vx, dr.vy) > 0.5 ? Math.atan2(dr.vy, dr.vx) : 0;
+        if (level.pct >= 50 && dr.st === 8 && dr.ft >= 0) {
           const tgt = allTargets.find(t => t.id === dr.ft && t.alive);
           if (tgt) {
             const tp = worldToScreen(tgt.x, tgt.y, pxPerM);
             angle = Math.atan2(tp.sy - p.sy, tp.sx - p.sx);
-            drawFiringTrajectory(p.sx, p.sy, tp.sx, tp.sy, false, animTime);
+            drawFireBeam(p.sx, p.sy, tp.sx, tp.sy, false, animTime);
           }
         }
 
-        // LOD 100%: Threat / EVADE halo
-        if (level.pct >= 100 && (dr.thr > 0.4 || dr.st === 9) && dr.st !== 5) {
-          const haloR = level.pct >= 150 ? 30 : level.pct >= 125 ? 23 : 17;
-          ctx.strokeStyle = 'rgba(250, 204, 21, 0.65)';
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([4, 3]);
+        // Clear, slow-pulsing EVADE ring + flee arrow + readable pill (never a 1-frame flash)
+        const evadeRec = evadeCallouts.get(dr.id);
+        if ((dr.st === 9 || evadeRec) && dr.st !== 5) {
+          const pulse = reducedMotion ? 1 : (0.85 + 0.15 * Math.sin(animTime * 4));
+          const haloR = level.pct >= 125 ? 24 : level.pct >= 75 ? 16 : 8;
+          ctx.save();
+          ctx.strokeStyle = `rgba(245, 158, 11, ${0.85 * pulse})`;
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(p.sx, p.sy, haloR, 0, Math.PI * 2);
+          ctx.fill();
           ctx.stroke();
-          ctx.setLineDash([]);
+
+          // Flee direction arrow at >= 75%
+          if (level.pct >= 75 && dr.st === 9 && Math.hypot(dr.vx, dr.vy) > 1) {
+            const vm = Math.hypot(dr.vx, dr.vy);
+            const fx = p.sx + (dr.vx / vm) * (haloR + 18);
+            const fy = p.sy + (dr.vy / vm) * (haloR + 18);
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(p.sx, p.sy); ctx.lineTo(fx, fy);
+            ctx.stroke();
+          }
+
+          if (evadeLabelBudget > 0 && level.pct >= 75) {
+            evadeLabelBudget--;
+            drawPill(p.sx, p.sy - haloR - 14, `Evading fire (#${dr.id} · ${Math.round(dr.hp)}% HP)`, 'rgba(69, 26, 3, 0.9)', '#f59e0b', '#fef3c7');
+          }
+          ctx.restore();
         }
 
-        // Draw dot (25-50%) or detailed quadcopter (>= 75%)
-        const isTracked = (trackedDrone && dr.id === trackedDrone.id);
-        if (level.pct < 75) {
+        // Drone body
+        const isTracked = Boolean(trackedDrone && dr.id === trackedDrone.id);
+        if (dr.st === 5 && level.pct < 75) {
+          // Always show disabled X clearly even at 25%-50% zoom
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(p.sx - 3.5, p.sy - 3.5); ctx.lineTo(p.sx + 3.5, p.sy + 3.5);
+          ctx.moveTo(p.sx + 3.5, p.sy - 3.5); ctx.lineTo(p.sx - 3.5, p.sy + 3.5);
+          ctx.stroke();
+        } else if (level.pct < 75) {
           ctx.fillStyle = color;
           ctx.beginPath();
           ctx.arc(p.sx, p.sy, level.pct === 25 ? 2.8 : 4.0, 0, Math.PI * 2);
           ctx.fill();
           if (isTracked) {
             ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.8;
             ctx.beginPath();
             ctx.arc(p.sx, p.sy, 8, 0, Math.PI * 2);
             ctx.stroke();
@@ -1301,25 +2030,24 @@
           drawQuadcopter(p.sx, p.sy, angle, color, dr.st, level.pct, animTime, isTracked);
         }
 
-        // LOD 100%: HP Bar (positioned cleanly above quadcopter)
-        if (level.pct >= 100) {
-          const barOffset = level.pct >= 150 ? 28 : level.pct >= 125 ? 21 : 17;
-          const bw = level.pct >= 125 ? 26 : 20, bh = 3.5;
-          ctx.fillStyle = '#0f172a';
-          ctx.fillRect(p.sx - bw / 2, p.sy - barOffset, bw, bh);
-          ctx.fillStyle = dr.hp >= 40 ? '#22c55e' : '#ef4444';
-          ctx.fillRect(p.sx - bw / 2, p.sy - barOffset, bw * Math.max(0, Math.min(1, dr.hp / 100)), bh);
+        // 3-color HP bar (green >= 65, amber 35-64, red < 35)
+        if (dr.st !== 5 && (level.pct >= 100 || (level.pct >= 75 && (dr.hp < 99 || dr.st === 8)))) {
+          const bw = level.pct >= 125 ? 28 : 22, bh = 3.5;
+          const by = p.sy - (level.pct >= 150 ? 28 : level.pct >= 125 ? 21 : 16);
+          ctx.fillStyle = '#0c1219';
+          ctx.fillRect(p.sx - bw / 2, by, bw, bh);
+          ctx.fillStyle = dr.hp >= 65 ? '#22c55e' : dr.hp >= 35 ? '#f59e0b' : '#ef4444';
+          ctx.fillRect(p.sx - bw / 2, by, bw * Math.max(0, Math.min(1, dr.hp / 100)), bh);
         }
 
-        // LOD 125%: Drone ID & exact HP
+        // Drone ID + HP text at >= 125%
         if (level.pct >= 125) {
-          const labelX = p.sx + (level.pct >= 150 ? 24 : 18);
           ctx.fillStyle = '#e2e8f0';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(`#${dr.id} (${Math.round(dr.hp)} HP)`, labelX, p.sy - 6);
+          ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillText(`#${dr.id} (${Math.round(dr.hp)} HP)`, p.sx + (level.pct >= 150 ? 24 : 17), p.sy - 4);
         }
 
-        // LOD 150%: Velocity vector
+        // Velocity vector at 150%
         if (level.pct >= 150 && dr.st !== 5) {
           ctx.strokeStyle = '#38bdf8';
           ctx.lineWidth = 1.4;
@@ -1330,12 +2058,31 @@
         }
       }
 
-      document.getElementById('visCount').textContent = renderedCount;
-      document.getElementById('trackCount').textContent = totalTracks;
-      updateSidebar(trackedDrone, tNow);
-      requestAnimationFrame(render);
+      // 4. Slow-fading Migration Arcs (4.8s)
+      drawMigrationArcs(allDrones, pxPerM, tNow, level.pct);
+
+      // 5. Slow-fading Combat Hit & Kill Callouts (3.2s - 4.5s)
+      for (const pop of combatPopups) {
+        const age = tNow - pop.startMs;
+        const alpha = Math.max(0, Math.min(1, 1 - Math.max(0, age - 1800) / (pop.durationMs - 1800)));
+        if (alpha <= 0.02) continue;
+        const p = worldToScreen(pop.x, pop.y, pxPerM);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const floatY = p.sy - 28 - Math.min(18, age * 0.005);
+        drawPill(
+          p.sx, floatY, pop.text,
+          pop.isKill ? 'rgba(127, 29, 29, 0.94)' : 'rgba(69, 26, 3, 0.92)',
+          pop.isKill ? '#ef4444' : '#f59e0b',
+          pop.isKill ? '#fecaca' : '#fef08a'
+        );
+        ctx.restore();
+      }
+
+      updateHUD(scene, trackedDrone, tNow);
     }
 
+    syncZoomUI();
     requestAnimationFrame(render);
   </script>
 </body>

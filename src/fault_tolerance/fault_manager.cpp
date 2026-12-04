@@ -1,14 +1,16 @@
 #include "fault_tolerance/fault_manager.hpp"
-#include "core/config.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
 
+#include "core/config.hpp"
+
 namespace sim {
 
 FaultManager::FaultManager(int rank, int peer_rank)
-    : rank_(rank), peer_rank_(peer_rank) {}
+    : rank_(rank), peer_rank_(peer_rank), last_heartbeat_time_(std::chrono::steady_clock::now()) {}
 
 void FaultManager::record_heartbeat(const HeartbeatPayload& hb) {
     record_heartbeat(hb, hb.step);
@@ -17,15 +19,13 @@ void FaultManager::record_heartbeat(const HeartbeatPayload& hb) {
 void FaultManager::record_heartbeat(const HeartbeatPayload& hb, uint32_t local_step) {
     last_heartbeat_step_ = local_step;
     last_peer_step_ = hb.step;
+    last_heartbeat_time_ = std::chrono::steady_clock::now();
 
-    if (autonomous_mode_ ||
-        peer_state_ == NodeHealthState::FAILED ||
+    if (autonomous_mode_ || peer_state_ == NodeHealthState::FAILED ||
         peer_state_ == NodeHealthState::PARTITIONED) {
         reconnection_pending_ = true;
-        std::cout << "[Recovery] Node " << rank_
-                  << ": Peer Node " << peer_rank_
-                  << " RECONNECTED (peer step=" << hb.step
-                  << ", local step=" << local_step
+        std::cout << "[Recovery] Node " << rank_ << ": Peer Node " << peer_rank_
+                  << " RECONNECTED (peer step=" << hb.step << ", local step=" << local_step
                   << ") -> Resuming distributed mode!\n";
     }
 
@@ -38,9 +38,8 @@ void FaultManager::mark_partitioned(uint32_t current_step) {
         autonomous_mode_ = true;
         peer_state_ = NodeHealthState::PARTITIONED;
         failure_count_++;
-        std::cerr << "[Partition] Node " << rank_
-                  << ": Network partition detected at step " << current_step
-                  << " -> Freezing border migration (autonomous mode).\n";
+        std::cerr << "[Partition] Node " << rank_ << ": Network partition detected at step "
+                  << current_step << " -> Freezing border migration (autonomous mode).\n";
     }
 }
 
@@ -56,42 +55,40 @@ void FaultManager::check_liveness(uint32_t current_step) {
     const auto& config = get_global_config();
     const uint32_t timeout = static_cast<uint32_t>(config.heartbeat_timeout_steps);
     const uint32_t degraded_threshold = std::max<uint32_t>(1u, timeout / 2u);
-    uint32_t elapsed = (current_step > last_heartbeat_step_)
-                           ? (current_step - last_heartbeat_step_)
-                           : 0u;
+    uint32_t elapsed =
+        (current_step > last_heartbeat_step_) ? (current_step - last_heartbeat_step_) : 0u;
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - last_heartbeat_time_)
+                                .count();
 
-    if (elapsed > timeout) {
-        if (peer_state_ != NodeHealthState::FAILED &&
-            peer_state_ != NodeHealthState::PARTITIONED) {
+    // Require both step and wall-clock thresholds so temporary step-rate skew never causes false
+    // FAILED
+    if (elapsed > timeout && elapsed_ms > 3000) {
+        if (peer_state_ != NodeHealthState::FAILED && peer_state_ != NodeHealthState::PARTITIONED) {
             peer_state_ = NodeHealthState::FAILED;
             autonomous_mode_ = true;
             failure_count_++;
-            std::cerr << "[Fault Alert] Node " << rank_
-                      << ": Peer Node " << peer_rank_
-                      << " is UNREACHABLE (Missed " << elapsed
-                      << " steps) -> Entering autonomous mode (border frozen)!\n";
+            std::cerr << "[Fault Alert] Node " << rank_ << ": Peer Node " << peer_rank_
+                      << " is UNREACHABLE (Missed " << elapsed << " steps / " << elapsed_ms
+                      << " ms) -> Entering autonomous mode (border frozen)!\n";
         }
-    } else if (elapsed >= degraded_threshold) {
+    } else if (elapsed >= degraded_threshold && elapsed_ms >= 1500) {
         if (peer_state_ == NodeHealthState::HEALTHY) {
             peer_state_ = NodeHealthState::DEGRADED;
         }
     }
 }
 
-CheckpointSyncPayload FaultManager::build_checkpoint(
-    uint32_t step,
-    const SimulationEngine& engine
-) const {
+CheckpointSyncPayload FaultManager::build_checkpoint(uint32_t step,
+                                                     const SimulationEngine& engine) const {
     CheckpointSyncPayload cp;
     cp.sender_rank = rank_;
     cp.step = step;
     cp.active_drone_count = static_cast<int32_t>(engine.get_active_drone_count());
 
     const auto& entities = engine.get_target_entities();
-    int32_t t_count = std::min<int32_t>(
-        static_cast<int32_t>(entities.size()),
-        MAX_CHECKPOINT_TARGETS
-    );
+    int32_t t_count =
+        std::min<int32_t>(static_cast<int32_t>(entities.size()), MAX_CHECKPOINT_TARGETS);
     cp.target_count = t_count;
     for (int32_t i = 0; i < t_count; ++i) {
         cp.targets[i] = entities[static_cast<size_t>(i)];
@@ -107,6 +104,8 @@ CheckpointSyncPayload FaultManager::build_checkpoint(
     }
     cp.border_drone_count = b_count;
 
+    last_local_checkpoint_step_ = step;
+    checkpoint_count_++;
     return cp;
 }
 
@@ -117,10 +116,8 @@ void FaultManager::store_peer_checkpoint(const CheckpointSyncPayload& cp) {
     }
 }
 
-double FaultManager::reconcile_after_partition(
-    SimulationEngine& engine,
-    SensorFusionManager& fusion
-) {
+double FaultManager::reconcile_after_partition(SimulationEngine& engine,
+                                               SensorFusionManager& fusion) {
     if (!has_peer_checkpoint_) {
         return 0.0;
     }
@@ -157,10 +154,8 @@ double FaultManager::reconcile_after_partition(
     last_recovery_us_ = std::chrono::duration<double, std::micro>(t1 - t0).count();
     total_reconciliations_++;
 
-    std::cout << "[Reconcile] Node " << rank_
-              << ": Reconciled " << reconciled_targets
-              << " target state(s) from peer checkpoint (step="
-              << latest_peer_checkpoint_.step
+    std::cout << "[Reconcile] Node " << rank_ << ": Reconciled " << reconciled_targets
+              << " target state(s) from peer checkpoint (step=" << latest_peer_checkpoint_.step
               << ", recovery=" << last_recovery_us_ << " us)\n";
 
     return last_recovery_us_;

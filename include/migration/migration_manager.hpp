@@ -1,10 +1,11 @@
 #pragma once
 
-#include "core/types.hpp"
-#include "comm/mpi_manager.hpp"
-#include "simulation/engine.hpp"
 #include <unordered_map>
 #include <vector>
+
+#include "comm/mpi_manager.hpp"
+#include "core/types.hpp"
+#include "simulation/engine.hpp"
 
 namespace sim {
 
@@ -22,7 +23,7 @@ public:
     void handle_incoming_acks(const std::vector<MigrationAckPayload>& acks);
 
     // Roll back pending migrations that exceeded ACK timeout
-    void check_timeouts(uint32_t current_step, uint32_t timeout_steps = 20);
+    void check_timeouts(uint32_t current_step, uint32_t timeout_steps = 100);
 
     // Freeze/unfreeze border crossings during autonomous fault mode
     void set_border_frozen(bool frozen);
@@ -45,6 +46,8 @@ private:
 
     // Pending ACKs: drone_id -> PendingMigration (for seq verification & rollback)
     std::unordered_map<int32_t, PendingMigration> pending_acks_;
+    // Rolled-back seq_nums: purges local copy if a late ACK confirms peer accepted ownership
+    std::unordered_map<int32_t, uint32_t> rolled_back_seqs_;
 
     size_t total_migrated_out_{0};
     size_t total_migrated_in_{0};

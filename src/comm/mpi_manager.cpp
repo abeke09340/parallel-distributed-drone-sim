@@ -1,15 +1,17 @@
 #include "comm/mpi_manager.hpp"
+
 #include <arpa/inet.h>
-#include <chrono>
-#include <cstring>
 #include <errno.h>
 #include <fcntl.h>
-#include <iostream>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
-#include <thread>
 #include <unistd.h>
+
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <thread>
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -31,8 +33,7 @@ MpiManager::MpiManager(int* argc, char*** argv) {
     MPI_Get_processor_name(proc_name, &name_len);
     hostname_ = std::string(proc_name, static_cast<size_t>(name_len));
 
-    std::cout << "[MPI Init] Rank " << rank_ << " / " << size_
-              << " running on host: " << hostname_
+    std::cout << "[MPI Init] Rank " << rank_ << " / " << size_ << " running on host: " << hostname_
               << " (Thread level: " << provided << ")\n";
 }
 
@@ -54,6 +55,20 @@ MpiManager::~MpiManager() {
     int finalized = 0;
     MPI_Finalized(&finalized);
     if (!finalized) {
+        // Drain any trailing non-blocking messages so MPICH MPI_Finalize sees 0 unmatched messages
+        MPI_Barrier(MPI_COMM_WORLD);
+        int flag = 0;
+        MPI_Status status;
+        while (true) {
+            MPI_Iprobe(MPI_ANY_SOURCE, MPI_ANY_TAG, MPI_COMM_WORLD, &flag, &status);
+            if (!flag) break;
+            int count = 0;
+            MPI_Get_count(&status, MPI_BYTE, &count);
+            std::vector<uint8_t> tmp(static_cast<size_t>(std::max(0, count)));
+            MPI_Recv(tmp.data(), count, MPI_BYTE, status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD,
+                     MPI_STATUS_IGNORE);
+        }
+        MPI_Barrier(MPI_COMM_WORLD);
         MPI_Finalize();
     }
 }
@@ -96,15 +111,8 @@ void MpiManager::post_isend(int dest_rank, MpiMessageTag tag, const void* data, 
     entry.buffer.resize(bytes);
     std::memcpy(entry.buffer.data(), data, bytes);
 
-    MPI_Isend(
-        entry.buffer.data(),
-        static_cast<int>(bytes),
-        MPI_BYTE,
-        dest_rank,
-        tag,
-        MPI_COMM_WORLD,
-        &entry.request
-    );
+    MPI_Isend(entry.buffer.data(), static_cast<int>(bytes), MPI_BYTE, dest_rank, tag,
+              MPI_COMM_WORLD, &entry.request);
 }
 
 void MpiManager::send_migration_request(int dest_rank, const DroneState& drone) {
@@ -114,17 +122,19 @@ void MpiManager::send_migration_request(int dest_rank, const DroneState& drone) 
 
 void MpiManager::send_migration_batch(int dest_rank, const std::vector<DroneState>& drones) {
     if (drones.empty()) return;
+    // Chunk below MPICH eager threshold (~16 KB) so MPI_Recv never blocks on rendezvous
+    constexpr size_t kMaxBatch = 32;
     std::vector<MigrationPayload> payloads;
-    payloads.reserve(drones.size());
-    for (const auto& d : drones) {
-        payloads.push_back(MigrationPayload{d});
+    for (size_t offset = 0; offset < drones.size(); offset += kMaxBatch) {
+        size_t count = std::min(kMaxBatch, drones.size() - offset);
+        payloads.clear();
+        payloads.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            payloads.push_back(MigrationPayload{drones[offset + i]});
+        }
+        post_isend(dest_rank, TAG_MIGRATION_REQ, payloads.data(),
+                   payloads.size() * sizeof(MigrationPayload));
     }
-    post_isend(
-        dest_rank,
-        TAG_MIGRATION_REQ,
-        payloads.data(),
-        payloads.size() * sizeof(MigrationPayload)
-    );
 }
 
 void MpiManager::send_migration_ack(int dest_rank, int drone_id, uint32_t seq, bool accepted) {
@@ -134,8 +144,8 @@ void MpiManager::send_migration_ack(int dest_rank, int drone_id, uint32_t seq, b
 
 void MpiManager::send_heartbeat(int dest_rank, uint32_t step, int active_drones) {
     auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()
-    ).count();
+                   std::chrono::steady_clock::now().time_since_epoch())
+                   .count();
 
     HeartbeatPayload hb{rank_, step, active_drones, static_cast<double>(now)};
     post_isend(dest_rank, TAG_HEARTBEAT, &hb, sizeof(HeartbeatPayload));
@@ -146,16 +156,15 @@ void MpiManager::send_sensor_observation(int dest_rank, const SensorObservation&
 }
 
 void MpiManager::send_sensor_observations_batch(
-    int dest_rank,
-    const std::vector<SensorObservation>& observations
-) {
+    int dest_rank, const std::vector<SensorObservation>& observations) {
     if (observations.empty()) return;
-    post_isend(
-        dest_rank,
-        TAG_SENSOR_OBSERVATION,
-        observations.data(),
-        observations.size() * sizeof(SensorObservation)
-    );
+    // Chunk below MPICH eager threshold so receiver poll never stalls waiting for sender progress
+    constexpr size_t kMaxObsBatch = 64;
+    for (size_t offset = 0; offset < observations.size(); offset += kMaxObsBatch) {
+        size_t count = std::min(kMaxObsBatch, observations.size() - offset);
+        post_isend(dest_rank, TAG_SENSOR_OBSERVATION, observations.data() + offset,
+                   count * sizeof(SensorObservation));
+    }
 }
 
 void MpiManager::send_combat_event(int dest_rank, const CombatEventPayload& evt) {
@@ -188,8 +197,8 @@ void recv_typed_batch(MPI_Status& probe_status, std::vector<T>& out) {
     size_t elem_count = static_cast<size_t>(byte_count) / sizeof(T);
     if (elem_count == 0) {
         std::vector<uint8_t> discard(static_cast<size_t>(byte_count));
-        MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                 probe_status.MPI_SOURCE, probe_status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        MPI_Recv(discard.data(), byte_count, MPI_BYTE, probe_status.MPI_SOURCE,
+                 probe_status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
         return;
     }
 
@@ -200,24 +209,20 @@ void recv_typed_batch(MPI_Status& probe_status, std::vector<T>& out) {
 }
 }  // namespace
 
-void MpiManager::poll_incoming_messages(
-    std::vector<MigrationPayload>& incoming_migrations,
-    std::vector<MigrationAckPayload>& incoming_acks,
-    std::vector<HeartbeatPayload>& incoming_heartbeats,
-    std::vector<SensorObservation>& incoming_observations,
-    std::vector<CombatEventPayload>* incoming_combat_events,
-    std::vector<TaskAuctionPayload>* incoming_task_announces,
-    std::vector<TaskBidPayload>* incoming_task_bids,
-    std::vector<TaskClaimPayload>* incoming_task_claims,
-    std::vector<CheckpointSyncPayload>* incoming_checkpoints
-) {
+void MpiManager::poll_incoming_messages(std::vector<MigrationPayload>& incoming_migrations,
+                                        std::vector<MigrationAckPayload>& incoming_acks,
+                                        std::vector<HeartbeatPayload>& incoming_heartbeats,
+                                        std::vector<SensorObservation>& incoming_observations,
+                                        std::vector<CombatEventPayload>* incoming_combat_events,
+                                        std::vector<TaskAuctionPayload>* incoming_task_announces,
+                                        std::vector<TaskBidPayload>* incoming_task_bids,
+                                        std::vector<TaskClaimPayload>* incoming_task_claims,
+                                        std::vector<CheckpointSyncPayload>* incoming_checkpoints) {
     if (size_ <= 1) return;
     if (tcp_mode_) {
-        tcp_poll_frames(
-            incoming_migrations, incoming_acks, incoming_heartbeats, incoming_observations,
-            incoming_combat_events, incoming_task_announces, incoming_task_bids,
-            incoming_task_claims, incoming_checkpoints
-        );
+        tcp_poll_frames(incoming_migrations, incoming_acks, incoming_heartbeats,
+                        incoming_observations, incoming_combat_events, incoming_task_announces,
+                        incoming_task_bids, incoming_task_claims, incoming_checkpoints);
         return;
     }
 
@@ -253,8 +258,8 @@ void MpiManager::poll_incoming_messages(
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);
                     std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE,
+                             status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
                 break;
             case TAG_TASK_ANNOUNCE:
@@ -264,8 +269,8 @@ void MpiManager::poll_incoming_messages(
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);
                     std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE,
+                             status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
                 break;
             case TAG_TASK_BID:
@@ -275,8 +280,8 @@ void MpiManager::poll_incoming_messages(
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);
                     std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE,
+                             status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
                 break;
             case TAG_TASK_CLAIM:
@@ -286,8 +291,8 @@ void MpiManager::poll_incoming_messages(
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);
                     std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE,
+                             status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
                 break;
             case TAG_CHECKPOINT_SYNC:
@@ -297,16 +302,16 @@ void MpiManager::poll_incoming_messages(
                     int byte_count = 0;
                     MPI_Get_count(&status, MPI_BYTE, &byte_count);
                     std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                    MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                             status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                    MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE,
+                             status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 }
                 break;
             default: {
                 int byte_count = 0;
                 MPI_Get_count(&status, MPI_BYTE, &byte_count);
                 std::vector<uint8_t> discard(static_cast<size_t>(std::max(0, byte_count)));
-                MPI_Recv(discard.data(), byte_count, MPI_BYTE,
-                         status.MPI_SOURCE, status.MPI_TAG, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                MPI_Recv(discard.data(), byte_count, MPI_BYTE, status.MPI_SOURCE, status.MPI_TAG,
+                         MPI_COMM_WORLD, MPI_STATUS_IGNORE);
                 break;
             }
         }
@@ -367,8 +372,8 @@ bool MpiManager::init_tcp_transport(int* argc, char*** argv) {
     fcntl(tcp_listen_fd_, F_SETFL, fcntl(tcp_listen_fd_, F_GETFL, 0) | O_NONBLOCK);
 
     std::cout << "[TCP Init] Rank " << rank_ << " / 2 on " << hostname_
-              << " listening :" << tcp_listen_port_
-              << " -> peer " << tcp_peer_ip_ << ":" << tcp_peer_port_ << "\n";
+              << " listening :" << tcp_listen_port_ << " -> peer " << tcp_peer_ip_ << ":"
+              << tcp_peer_port_ << "\n";
     return true;
 }
 
@@ -438,17 +443,15 @@ void append_from_bytes(const uint8_t* ptr, size_t bytes, std::vector<T>& out) {
 }
 }  // namespace
 
-void MpiManager::tcp_poll_frames(
-    std::vector<MigrationPayload>& incoming_migrations,
-    std::vector<MigrationAckPayload>& incoming_acks,
-    std::vector<HeartbeatPayload>& incoming_heartbeats,
-    std::vector<SensorObservation>& incoming_observations,
-    std::vector<CombatEventPayload>* incoming_combat_events,
-    std::vector<TaskAuctionPayload>* incoming_task_announces,
-    std::vector<TaskBidPayload>* incoming_task_bids,
-    std::vector<TaskClaimPayload>* incoming_task_claims,
-    std::vector<CheckpointSyncPayload>* incoming_checkpoints
-) {
+void MpiManager::tcp_poll_frames(std::vector<MigrationPayload>& incoming_migrations,
+                                 std::vector<MigrationAckPayload>& incoming_acks,
+                                 std::vector<HeartbeatPayload>& incoming_heartbeats,
+                                 std::vector<SensorObservation>& incoming_observations,
+                                 std::vector<CombatEventPayload>* incoming_combat_events,
+                                 std::vector<TaskAuctionPayload>* incoming_task_announces,
+                                 std::vector<TaskBidPayload>* incoming_task_bids,
+                                 std::vector<TaskClaimPayload>* incoming_task_claims,
+                                 std::vector<CheckpointSyncPayload>* incoming_checkpoints) {
     if (tcp_peer_fd_ < 0) return;
 
     uint8_t tmp[65536];
@@ -472,15 +475,25 @@ void MpiManager::tcp_poll_frames(
         }
         const uint8_t* payload = tcp_recv_buf_.data() + offset + 8;
         switch (tag) {
-            case TAG_MIGRATION_REQ: append_from_bytes(payload, len, incoming_migrations); break;
-            case TAG_MIGRATION_ACK: append_from_bytes(payload, len, incoming_acks); break;
-            case TAG_HEARTBEAT: append_from_bytes(payload, len, incoming_heartbeats); break;
-            case TAG_SENSOR_OBSERVATION: append_from_bytes(payload, len, incoming_observations); break;
+            case TAG_MIGRATION_REQ:
+                append_from_bytes(payload, len, incoming_migrations);
+                break;
+            case TAG_MIGRATION_ACK:
+                append_from_bytes(payload, len, incoming_acks);
+                break;
+            case TAG_HEARTBEAT:
+                append_from_bytes(payload, len, incoming_heartbeats);
+                break;
+            case TAG_SENSOR_OBSERVATION:
+                append_from_bytes(payload, len, incoming_observations);
+                break;
             case TAG_COMBAT_EVENT:
-                if (incoming_combat_events) append_from_bytes(payload, len, *incoming_combat_events);
+                if (incoming_combat_events)
+                    append_from_bytes(payload, len, *incoming_combat_events);
                 break;
             case TAG_TASK_ANNOUNCE:
-                if (incoming_task_announces) append_from_bytes(payload, len, *incoming_task_announces);
+                if (incoming_task_announces)
+                    append_from_bytes(payload, len, *incoming_task_announces);
                 break;
             case TAG_TASK_BID:
                 if (incoming_task_bids) append_from_bytes(payload, len, *incoming_task_bids);
@@ -491,12 +504,14 @@ void MpiManager::tcp_poll_frames(
             case TAG_CHECKPOINT_SYNC:
                 if (incoming_checkpoints) append_from_bytes(payload, len, *incoming_checkpoints);
                 break;
-            default: break;
+            default:
+                break;
         }
         offset += 8 + static_cast<size_t>(len);
     }
     if (offset > 0) {
-        tcp_recv_buf_.erase(tcp_recv_buf_.begin(), tcp_recv_buf_.begin() + static_cast<std::ptrdiff_t>(offset));
+        tcp_recv_buf_.erase(tcp_recv_buf_.begin(),
+                            tcp_recv_buf_.begin() + static_cast<std::ptrdiff_t>(offset));
     }
 }
 

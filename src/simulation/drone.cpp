@@ -1,7 +1,9 @@
 #include "simulation/drone.hpp"
-#include "core/config.hpp"
+
 #include <algorithm>
 #include <random>
+
+#include "core/config.hpp"
 
 namespace sim {
 
@@ -52,7 +54,18 @@ void Drone::update(float dt) {
     Vector3 to_target = state_.target_waypoint - state_.position;
     float dist = to_target.norm();
 
-    if (dist > 1.0f) {
+    if (state_.status == DroneStatus::TARGET_ELIMINATION && dist <= config.firing_range * 0.85f) {
+        // Hold tactical stand-off orbit (~105 m) inside firing_range (150 m) & threat_radius (200
+        // m)
+        Vector3 radial_dir =
+            (dist > 1e-3f) ? (to_target * (1.0f / dist)) : Vector3{1.0f, 0.0f, 0.0f};
+        float spin = (state_.id % 2 == 0) ? 1.0f : -1.0f;
+        Vector3 tangent{-radial_dir.y * spin, radial_dir.x * spin, 0.0f};
+        float radial_corr = std::clamp((dist - 105.0f) * 0.04f, -0.8f, 0.8f);
+        Vector3 move_dir = (tangent + radial_dir * radial_corr).normalized();
+        state_.velocity = move_dir * (config.max_speed * 0.65f);
+        state_.position = state_.position + (state_.velocity * dt);
+    } else if (dist > 1.0f) {
         Vector3 dir = to_target.normalized();
         state_.velocity = dir * config.max_speed;
         state_.position = state_.position + (state_.velocity * dt);
@@ -88,8 +101,7 @@ void Drone::update(float dt) {
 }
 
 void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entities, float dt) {
-    if (state_.status == DroneStatus::FAILED ||
-        state_.status == DroneStatus::MIGRATING_OUT ||
+    if (state_.status == DroneStatus::FAILED || state_.status == DroneStatus::MIGRATING_OUT ||
         state_.status == DroneStatus::MIGRATING_IN) {
         return;
     }
@@ -127,11 +139,20 @@ void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entiti
     }
 
     float health_penalty = (state_.hp < 40.0f) ? (40.0f - state_.hp) / 40.0f * 0.4f : 0.0f;
-    float battery_penalty = (state_.battery < 20.0f) ? (20.0f - state_.battery) / 20.0f * 0.25f : 0.0f;
-    state_.threat_level = std::clamp(max_proximity_threat + health_penalty + battery_penalty, 0.0f, 1.0f);
+    float battery_penalty =
+        (state_.battery < 20.0f) ? (20.0f - state_.battery) / 20.0f * 0.25f : 0.0f;
+    state_.threat_level =
+        std::clamp(max_proximity_threat + health_penalty + battery_penalty, 0.0f, 1.0f);
 
-    // Automatic EVADE transition on critical threat or damaged combat drone
-    if (has_nearby_hostile && (state_.threat_level >= 0.8f || (state_.hp < 40.0f && max_proximity_threat > 0.2f))) {
+    // Automatic EVADE transition: scouts/attackers hold mission until HP < 40, general patrol
+    // evades at >= 0.8
+    const bool committed_mission = (state_.status == DroneStatus::OBJECT_INSPECTION ||
+                                    state_.status == DroneStatus::TARGET_ELIMINATION);
+    const bool should_evade =
+        committed_mission
+            ? (state_.hp < 40.0f && max_proximity_threat > 0.15f)
+            : (state_.threat_level >= 0.8f || (state_.hp < 40.0f && max_proximity_threat > 0.2f));
+    if (has_nearby_hostile && should_evade) {
         state_.status = DroneStatus::EVADE;
         state_.assigned_task_id = -1;
         state_.firing_target_id = -1;
@@ -144,19 +165,16 @@ void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entiti
         state_.target_waypoint = Vector3{
             std::clamp(state_.position.x + away.x * 400.0f, 20.0f, config.world_width - 20.0f),
             std::clamp(state_.position.y + away.y * 400.0f, 20.0f, config.world_length - 20.0f),
-            std::clamp(state_.position.z, 20.0f, config.world_height - 20.0f)
-        };
-    } else if (state_.status == DroneStatus::EVADE && state_.threat_level < 0.3f && state_.hp >= 40.0f) {
+            std::clamp(state_.position.z, 20.0f, config.world_height - 20.0f)};
+    } else if (state_.status == DroneStatus::EVADE && state_.threat_level < 0.3f &&
+               state_.hp >= 40.0f) {
         // Recover to PATROL once clear of threat
         state_.status = DroneStatus::PATROL;
     }
 }
 
-std::vector<SensorObservation> Drone::scan_targets(
-    const std::vector<Vector3>& target_objects,
-    uint32_t current_step,
-    float max_range
-) const {
+std::vector<SensorObservation> Drone::scan_targets(const std::vector<Vector3>& target_objects,
+                                                   uint32_t current_step, float max_range) const {
     std::vector<SensorObservation> observations;
     if (state_.status == DroneStatus::FAILED || state_.status == DroneStatus::MIGRATING_OUT) {
         return observations;
@@ -165,19 +183,16 @@ std::vector<SensorObservation> Drone::scan_targets(
     for (size_t i = 0; i < target_objects.size(); ++i) {
         float dist = state_.position.distance_to(target_objects[i]);
         if (dist <= max_range) {
-            // Distance-proportional Gaussian sensor noise (deterministic per drone, target, and step)
-            uint32_t seed = make_deterministic_seed(
-                state_.id, current_step, static_cast<uint32_t>(i) + 1u
-            );
+            // Distance-proportional Gaussian sensor noise (deterministic per drone, target, and
+            // step)
+            uint32_t seed =
+                make_deterministic_seed(state_.id, current_step, static_cast<uint32_t>(i) + 1u);
             std::mt19937 rng(seed);
             float sigma = 0.5f + 2.5f * (dist / max_range);
             std::normal_distribution<float> noise(0.0f, sigma);
 
-            Vector3 noisy_pos{
-                target_objects[i].x + noise(rng),
-                target_objects[i].y + noise(rng),
-                target_objects[i].z + noise(rng)
-            };
+            Vector3 noisy_pos{target_objects[i].x + noise(rng), target_objects[i].y + noise(rng),
+                              target_objects[i].z + noise(rng)};
 
             SensorObservation obs;
             obs.target_id = static_cast<int32_t>(i);
@@ -196,11 +211,8 @@ std::vector<SensorObservation> Drone::scan_targets(
 }
 
 std::vector<SensorObservation> Drone::scan_entities(
-    const std::vector<TargetEntity>& target_entities,
-    uint32_t current_step,
-    float max_range,
-    float inspection_range
-) const {
+    const std::vector<TargetEntity>& target_entities, uint32_t current_step, float max_range,
+    float inspection_range) const {
     std::vector<SensorObservation> observations;
     if (state_.status == DroneStatus::FAILED || state_.status == DroneStatus::MIGRATING_OUT) {
         return observations;
@@ -211,13 +223,10 @@ std::vector<SensorObservation> Drone::scan_entities(
 
         float dist = state_.position.distance_to(entity.position);
         if (dist <= max_range) {
-            uint32_t seed = make_deterministic_seed(
-                state_.id, current_step, static_cast<uint32_t>(entity.id) + 1u
-            );
+            uint32_t seed = make_deterministic_seed(state_.id, current_step,
+                                                    static_cast<uint32_t>(entity.id) + 1u);
             std::mt19937 rng(seed);
-            float sigma = (dist <= inspection_range)
-                              ? 0.2f
-                              : (0.5f + 2.5f * (dist / max_range));
+            float sigma = (dist <= inspection_range) ? 0.2f : (0.5f + 2.5f * (dist / max_range));
             std::normal_distribution<float> noise(0.0f, sigma);
 
             SensorObservation obs;
@@ -225,11 +234,9 @@ std::vector<SensorObservation> Drone::scan_entities(
             obs.drone_id = state_.id;
             obs.source_rank = state_.owner_rank;
             obs.step = current_step;
-            obs.estimated_position = Vector3{
-                entity.position.x + noise(rng),
-                entity.position.y + noise(rng),
-                entity.position.z + noise(rng)
-            };
+            obs.estimated_position =
+                Vector3{entity.position.x + noise(rng), entity.position.y + noise(rng),
+                        entity.position.z + noise(rng)};
             obs.confidence = std::max(0.1f, 1.0f - (dist / max_range));
             obs.classified = (dist <= inspection_range);
             obs.is_hostile = obs.classified ? entity.is_hostile : false;
@@ -240,17 +247,11 @@ std::vector<SensorObservation> Drone::scan_entities(
     return observations;
 }
 
-void Drone::try_fire(
-    const std::vector<TargetEntity>& target_entities,
-    uint32_t current_step,
-    float firing_range,
-    std::vector<DamageEvent>& out_events
-) {
+void Drone::try_fire(const std::vector<TargetEntity>& target_entities, uint32_t current_step,
+                     float firing_range, std::vector<DamageEvent>& out_events) {
     // Sole combat mode is TARGET_ELIMINATION with eligibility guard
-    if (state_.status != DroneStatus::TARGET_ELIMINATION ||
-        state_.hp < 40.0f ||
-        state_.battery < 20.0f ||
-        state_.fire_cooldown > 0.0f) {
+    if (state_.status != DroneStatus::TARGET_ELIMINATION || state_.hp < 40.0f ||
+        state_.battery < 20.0f || state_.fire_cooldown > 0.0f) {
         return;
     }
 
@@ -274,9 +275,8 @@ void Drone::try_fire(
     }
 
     // Deterministic 10% miss probability preserving OpenMP Thread-Invariance
-    uint32_t seed = make_deterministic_seed(
-        state_.id, current_step, static_cast<uint32_t>(chosen->id) + 777u
-    );
+    uint32_t seed =
+        make_deterministic_seed(state_.id, current_step, static_cast<uint32_t>(chosen->id) + 777u);
     std::mt19937 rng(seed);
     bool is_hit = ((rng() % 10u) != 0u);  // 90% hit, 10% miss
 
