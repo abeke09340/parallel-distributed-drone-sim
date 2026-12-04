@@ -1660,10 +1660,13 @@
       if (demoMode || paused || pollingRank[rank]) return;
       pollingRank[rank] = true;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 500);
+      const timer = setTimeout(() => controller.abort(), 1200);
       try {
-        const host = encodeURIComponent(nodeHosts[rank] || 'localhost').replace(/%3A/g, ':');
-        const res = await fetch(`http://${host}:${8080 + rank}/state`, {
+        const rawHost = nodeHosts[rank] || 'localhost';
+        const url = launcherAvailable
+          ? `/api/state?host=${encodeURIComponent(rawHost)}&port=${8080 + rank}`
+          : `http://${encodeURIComponent(rawHost).replace(/%3A/g, ':')}:${8080 + rank}/state`;
+        const res = await fetch(url, {
           cache: 'no-store',
           signal: controller.signal
         });
@@ -2407,6 +2410,7 @@
     let launcherAvailable = false;
     let launcherInfo = null;
     let wizardMode = 'lan';
+    let wizardAutoCloseOnPeerStart = false;
 
     function setNodeHosts(h0, h1) {
       nodeHosts[0] = h0 || 'localhost';
@@ -2510,7 +2514,8 @@
       setWizardStatus('', '');
     }
 
-    function openConnectWizard() {
+    function openConnectWizard(autoCloseOnStart = false) {
+      wizardAutoCloseOnPeerStart = Boolean(autoCloseOnStart);
       document.getElementById('connectWizard').classList.add('open');
       renderOsChecklist(null, false);
       refreshLauncherInfo();
@@ -2693,15 +2698,16 @@
       if (savedPeerOs) document.getElementById('wPeerOs').value = savedPeerOs;
       const info = await refreshLauncherInfo();
       if (info && !info.running) {
-        openConnectWizard();
+        openConnectWizard(true);
       }
       // If PC 1 starts this PC remotely as Peer (Rank 1), auto-sync hosts and close wizard
       setInterval(async () => {
-        if (!launcherAvailable) return;
+        if (!launcherAvailable || !wizardAutoCloseOnPeerStart) return;
         const modal = document.getElementById('connectWizard');
         if (!modal || !modal.classList.contains('open')) return;
         const latest = await refreshLauncherInfo();
         if (latest && latest.running && latest.mode === 'lan') {
+          wizardAutoCloseOnPeerStart = false;
           demoMode = false;
           closeConnectWizard();
         }
