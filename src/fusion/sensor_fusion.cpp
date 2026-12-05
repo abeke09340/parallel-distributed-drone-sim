@@ -1,4 +1,5 @@
 #include "fusion/sensor_fusion.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -30,65 +31,68 @@ int32_t SensorFusionManager::find_cluster_track_id(const Vector3& pos, float clu
 
 void SensorFusionManager::add_observation(const SensorObservation& obs) {
     int32_t key = obs.target_id;
+    if (key >= 0 && dead_targets_.count(key) > 0) {
+        return;
+    }
     auto it = tracks_.find(key);
 
     // Spatial clustering fallback for unassociated observations (target_id < 0)
     if (it == tracks_.end() && obs.target_id < 0) {
-        int32_t clustered_id = find_cluster_track_id(obs.estimated_position, CLUSTER_RADIUS_METERS);
-        if (clustered_id != 0) {
-            key = clustered_id;
-            it = tracks_.find(key);
-        } else {
-            key = next_synthetic_id_--;
-        }
-    }
-
-    if (it == tracks_.end()) {
-        FusedTargetTrack track;
-        track.target_id = key;
-        track.estimated_position = obs.estimated_position;
-        track.cumulative_confidence = std::clamp(obs.confidence, 0.05f, 1.0f);
-        track.weight_sum = track.cumulative_confidence;
-        track.last_update_step = obs.step;
-        track.observation_count = 1;
-        track.classified = obs.classified;
-        track.is_hostile = obs.is_hostile;
-        track.alive = true;
-        track.estimated_hp = 100.0f;
-        tracks_[key] = track;
+    int32_t clustered_id = find_cluster_track_id(obs.estimated_position, CLUSTER_RADIUS_METERS);
+    if (clustered_id != 0) {
+        key = clustered_id;
+        it = tracks_.find(key);
     } else {
-        auto& track = it->second;
-        if (!track.alive) {
-            return;
-        }
-
-        // Exponential time-decay on accumulated weight: w_old * exp(-lambda * dt_steps)
-        uint32_t dt_steps = (obs.step > track.last_update_step)
-                                ? (obs.step - track.last_update_step)
-                                : 0;
-        float decayed_old_weight = track.weight_sum * std::exp(-TIME_DECAY_LAMBDA * static_cast<float>(dt_steps));
-        float new_weight = std::clamp(obs.confidence, 0.05f, 1.0f);
-        float total_weight = decayed_old_weight + new_weight;
-
-        if (total_weight > 1e-5f) {
-            // Confidence- and time-weighted position fusion: P_hat = sum(w_i * P_i) / sum(w_i)
-            track.estimated_position =
-                (track.estimated_position * (decayed_old_weight / total_weight)) +
-                (obs.estimated_position * (new_weight / total_weight));
-            track.weight_sum = std::min(5.0f, total_weight);
-            track.cumulative_confidence = std::min(1.0f, total_weight);
-        }
-
-        if (obs.classified) {
-            track.classified = true;
-            track.is_hostile = obs.is_hostile;
-        }
-
-        if (obs.step >= track.last_update_step) {
-            track.last_update_step = obs.step;
-        }
-        track.observation_count++;
+        key = next_synthetic_id_--;
     }
+}
+
+if (it == tracks_.end()) {
+    FusedTargetTrack track;
+    track.target_id = key;
+    track.estimated_position = obs.estimated_position;
+    track.cumulative_confidence = std::clamp(obs.confidence, 0.05f, 1.0f);
+    track.weight_sum = track.cumulative_confidence;
+    track.last_update_step = obs.step;
+    track.observation_count = 1;
+    track.classified = obs.classified;
+    track.is_hostile = obs.is_hostile;
+    track.alive = true;
+    track.estimated_hp = 100.0f;
+    tracks_[key] = track;
+} else {
+    auto& track = it->second;
+    if (!track.alive) {
+        return;
+    }
+
+    // Exponential time-decay on accumulated weight: w_old * exp(-lambda * dt_steps)
+    uint32_t dt_steps =
+        (obs.step > track.last_update_step) ? (obs.step - track.last_update_step) : 0;
+    float decayed_old_weight =
+        track.weight_sum * std::exp(-TIME_DECAY_LAMBDA * static_cast<float>(dt_steps));
+    float new_weight = std::clamp(obs.confidence, 0.05f, 1.0f);
+    float total_weight = decayed_old_weight + new_weight;
+
+    if (total_weight > 1e-5f) {
+        // Confidence- and time-weighted position fusion: P_hat = sum(w_i * P_i) / sum(w_i)
+        track.estimated_position =
+            (track.estimated_position * (decayed_old_weight / total_weight)) +
+            (obs.estimated_position * (new_weight / total_weight));
+        track.weight_sum = std::min(5.0f, total_weight);
+        track.cumulative_confidence = std::min(1.0f, total_weight);
+    }
+
+    if (obs.classified) {
+        track.classified = true;
+        track.is_hostile = obs.is_hostile;
+    }
+
+    if (obs.step >= track.last_update_step) {
+        track.last_update_step = obs.step;
+    }
+    track.observation_count++;
+}
 }
 
 void SensorFusionManager::add_observations(const std::vector<SensorObservation>& obs_list) {
@@ -121,10 +125,12 @@ void SensorFusionManager::apply_damage_to_track(int32_t target_id, float damage)
     it->second.estimated_hp = std::max(0.0f, it->second.estimated_hp - damage);
     if (it->second.estimated_hp <= 0.0f) {
         it->second.alive = false;
+        dead_targets_.insert(target_id);
     }
 }
 
 void SensorFusionManager::mark_target_eliminated(int32_t target_id) {
+    dead_targets_.insert(target_id);
     auto it = tracks_.find(target_id);
     if (it == tracks_.end()) return;
     it->second.estimated_hp = 0.0f;

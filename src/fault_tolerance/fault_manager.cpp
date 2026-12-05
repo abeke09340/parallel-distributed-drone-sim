@@ -90,8 +90,13 @@ CheckpointSyncPayload FaultManager::build_checkpoint(uint32_t step,
     int32_t t_count =
         std::min<int32_t>(static_cast<int32_t>(entities.size()), MAX_CHECKPOINT_TARGETS);
     cp.target_count = t_count;
+    size_t t_offset =
+        (entities.size() > static_cast<size_t>(MAX_CHECKPOINT_TARGETS))
+            ? ((static_cast<size_t>(checkpoint_count_) * static_cast<size_t>(MAX_CHECKPOINT_TARGETS)) %
+               entities.size())
+            : 0u;
     for (int32_t i = 0; i < t_count; ++i) {
-        cp.targets[i] = entities[static_cast<size_t>(i)];
+        cp.targets[i] = entities[(t_offset + static_cast<size_t>(i)) % entities.size()];
     }
 
     const float boundary_x = get_global_config().partition_boundary_x;

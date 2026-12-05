@@ -61,3 +61,9 @@ checkpoints/
 *.profraw
 *.profdata
 gmon.out
+
+# Local presentations, benchmark scratch outputs, and non-repo documents
+presentation.html
+presentation.pdf
+benchmark_results/
+Project_Overview_Relevance_and_MPI_Rationale.docx

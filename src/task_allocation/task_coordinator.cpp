@@ -210,6 +210,21 @@ void TaskCoordinator::update_active_tasks(const SensorFusionManager& fusion) {
         }
     }
 
+    // Clear stale remote auctions and keep completed task history bounded for 100+ target worlds
+    for (auto it = open_remote_auctions_.begin(); it != open_remote_auctions_.end();) {
+        if (is_target_dead(it->first)) {
+            it = open_remote_auctions_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (tasks_.size() > 256) {
+        tasks_.erase(
+            std::remove_if(tasks_.begin(), tasks_.end(),
+                           [](const Task& t) { return t.completed; }),
+            tasks_.end());
+    }
+
     // Auto-create OBJECT_INSPECTION tasks for newly detected unclassified tracks in local region
     const auto& bounds = engine_.get_bounds();
     for (const auto& [tid, tr] : tracks) {

@@ -2,6 +2,7 @@
 
 #include "core/types.hpp"
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sim {
@@ -49,6 +50,7 @@ private:
     int rank_{0};
     int32_t next_synthetic_id_{-1};
     std::unordered_map<int32_t, FusedTargetTrack> tracks_;
+    std::unordered_set<int32_t> dead_targets_;
 };
 
 }  // namespace sim

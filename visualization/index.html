@@ -856,8 +856,8 @@
             <span class="m-label">Ownership check</span>
             <span class="m-val ok" id="mDup">Zero duplicates</span>
           </div>
-          <div class="metric-box" title="Active targets currently alive versus eliminated in combat">
-            <span class="m-label">Targets (alive / elim.)</span>
+          <div class="metric-box" title="Hostile enemies currently alive versus eliminated in combat">
+            <span class="m-label">Enemies (alive / elim.)</span>
             <span class="m-val" id="mTargets">0 / 0</span>
           </div>
           <div class="metric-box" title="Targets tracked by combining noisy radar scans from both nodes">
@@ -1594,16 +1594,16 @@
     function initDemoWorld() {
       const drones = [];
       for (let rank = 0; rank < 2; rank++) {
-        const minX = rank === 0 ? 2000 : 25800;
-        const maxX = rank === 0 ? 24200 : 48000;
-        for (let i = 0; i < 60; i++) {
+        const minX = rank === 0 ? 1500 : 25600;
+        const maxX = rank === 0 ? 24400 : 48500;
+        for (let i = 0; i < 120; i++) {
           let x = minX + Math.random() * (maxX - minX);
-          let y = 2000 + Math.random() * 21000;
+          let y = 1500 + Math.random() * 22000;
           let st = 1, ft = -1, wx = 2000 + Math.random() * 46000, wy = 2000 + Math.random() * 21000;
           if (rank === 0 && i < 2) {
-            x = 24790 + i * 35; y = 12540 + i * 60; st = 8; ft = 1; wx = 24900; wy = 12600;
+            x = 24790 + i * 35; y = 12540 + i * 60; st = 8; ft = 5; wx = 24900; wy = 12600;
           } else if (rank === 1 && i === 0) {
-            x = 25010; y = 12640; st = 8; ft = 1; wx = 24900; wy = 12600;
+            x = 25010; y = 12640; st = 8; ft = 5; wx = 24900; wy = 12600;
           } else if (rank === 0 && i === 2) {
             x = 24830; y = 12720; st = 9; wx = 24100; wy = 13200;
           }
@@ -1617,12 +1617,22 @@
         }
       }
       const targets = [
-        { id: 0, x: 12500, y: 12500, hp: 100, hostile: false, rad: 200, alive: true, deadTimer: 0 },
-        { id: 1, x: 24900, y: 12600, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
-        { id: 2, x: 37500, y: 12500, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
-        { id: 3, x: 14000, y: 7000,  hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 },
-        { id: 4, x: 33000, y: 18500, hp: 100, hostile: true,  rad: 200, alive: true, deadTimer: 0 }
+        { id: 0, x: 12500, y: 12500, hp: 100, hostile: false, rad: 200, alive: true },
+        { id: 1, x: 8000,  y: 18500, hp: 100, hostile: false, rad: 200, alive: true },
+        { id: 2, x: 21000, y: 6500,  hp: 100, hostile: false, rad: 200, alive: true },
+        { id: 3, x: 31500, y: 8000,  hp: 100, hostile: false, rad: 200, alive: true },
+        { id: 4, x: 41500, y: 17500, hp: 100, hostile: false, rad: 200, alive: true }
       ];
+      // 100 hostile enemies matching C++ world generation
+      for (let idx = 0; idx < 100; idx++) {
+        const id = 5 + idx;
+        const x = idx === 0 ? 24900
+          : idx < 10 ? 24250 + ((id * 373) % 1500)
+          : idx < 55 ? 1500 + ((id * 7919) % 22500)
+          : 26000 + ((id * 7919) % 22500);
+        const y = idx === 0 ? 12600 : 1500 + ((id * 6133) % 22000);
+        targets.push({ id, x, y, hp: 100, hostile: true, rad: 200, alive: true });
+      }
       demoWorld = {
         lastTickMs: performance.now(), step: 1, cpCount: 0, cpStep: 0,
         migratedOut: [0, 0], migratedIn: [0, 0],
@@ -1642,17 +1652,23 @@
       }
 
       const { drones, targets } = demoWorld;
-      for (const t of targets) {
-        if (!t.alive) {
-          t.deadTimer += dt;
-          if (t.deadTimer > 3.5) {
-            t.alive = true; t.hp = 100; t.deadTimer = 0;
-          }
-        }
-      }
       for (const dr of drones) {
         if (dr.st === 5) continue;
         dr.cooldown = Math.max(0, dr.cooldown - dt);
+
+        // Engage nearby live hostile enemies in Demo Mode so kills tick continuously
+        if (dr.st === 1) {
+          for (const t of targets) {
+            if (t.alive && t.hostile && Math.hypot(dr.x - t.x, dr.y - t.y) < 1200) {
+              dr.st = 8; dr.ft = t.id; dr.wx = t.x; dr.wy = t.y;
+              break;
+            }
+          }
+        } else if (dr.st === 8) {
+          const curT = targets.find(t => t.id === dr.ft && t.alive);
+          if (!curT) { dr.st = 1; dr.ft = -1; }
+        }
+
         const dx = dr.wx - dr.x, dy = dr.wy - dr.y, dist = Math.hypot(dx, dy);
         if (dr.st === 8 && dist < 135 && dist > 1) {
           const tx = -dy / dist, ty = dx / dist;
@@ -1672,13 +1688,15 @@
         if (dr.st === 8 && dr.ft >= 0 && dr.cooldown <= 0) {
           const tgt = targets.find(t => t.id === dr.ft && t.alive);
           if (tgt && Math.hypot(dr.x - tgt.x, dr.y - tgt.y) <= 155) {
-            dr.cooldown = 2.0;
-            tgt.hp = Math.max(0, tgt.hp - 50);
-            if (tgt.hp <= 0) {
-              tgt.alive = false;
-              demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'KILL', msg: `Enemy #${tgt.id} eliminated by Drone #${dr.id} (2/2 hits)` });
-            } else {
-              demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'COMBAT', msg: `Drone #${dr.id} hit Enemy #${tgt.id} (-50 HP)` });
+            dr.cooldown = 1.5;
+            if (Math.random() >= 0.1) {
+              tgt.hp = Math.max(0, tgt.hp - 50);
+              if (tgt.hp <= 0) {
+                tgt.alive = false;
+                demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'KILL', msg: `Enemy #${tgt.id} eliminated by Drone #${dr.id} (2/2 hits)` });
+              } else {
+                demoWorld.events[dr.rank].push({ seq: demoWorld.seq++, step: demoWorld.step, type: 'COMBAT', msg: `Drone #${dr.id} hit Enemy #${tgt.id} (-50 HP)` });
+              }
             }
           }
         }
@@ -1696,9 +1714,8 @@
         const obs = [];
         for (const t of targets) {
           if (!t.alive) continue;
-          for (let k = 0; k < 3; k++) {
-            obs.push({ tid: t.id, r, x: t.x + (Math.random() - 0.5) * 26, y: t.y + (Math.random() - 0.5) * 26 });
-          }
+          obs.push({ tid: t.id, r, x: t.x + (Math.random() - 0.5) * 26, y: t.y + (Math.random() - 0.5) * 26 });
+          if (obs.length >= 48) break;
         }
         nodeData[r] = {
           step: demoWorld.step, rank: r, mpi_ranks: 2, omp_threads: 4,
@@ -1967,7 +1984,7 @@
         ctx.moveTo(-r * 0.65, -r * 0.65); ctx.lineTo(r * 0.65, r * 0.65);
         ctx.moveTo(r * 0.65, -r * 0.65); ctx.lineTo(-r * 0.65, r * 0.65);
         ctx.stroke();
-        if (zoomPct >= 50) {
+        if (zoomPct >= 100) {
           drawPill(0, -r - 12, `Enemy #${t.id} · Eliminated`, 'rgba(127, 29, 29, 0.9)', '#ef4444', '#fecaca');
         }
         ctx.restore();
@@ -2220,8 +2237,9 @@
         dupEl.className = 'm-val warn';
       }
 
-      const aliveT = scene.allTargets.filter(t => t.alive).length;
-      const deadT = scene.allTargets.length - aliveT;
+      const enemies = scene.allTargets.filter(t => t.hostile);
+      const aliveT = enemies.filter(t => t.alive).length;
+      const deadT = enemies.length - aliveT;
       document.getElementById('mTargets').textContent = `${aliveT} alive / ${deadT} elim.`;
       document.getElementById('mTracks').textContent = scene.allTracks.length;
       document.getElementById('cameraReadout').textContent = `${(camX / 1000).toFixed(1)}, ${(camY / 1000).toFixed(1)} km`;

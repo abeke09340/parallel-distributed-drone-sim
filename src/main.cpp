@@ -26,14 +26,51 @@ void handle_signal(int) {
     g_stop_requested.store(true);
 }
 
-sim::Vector3 deterministic_spawn_pos(int32_t target_id, uint32_t wave) {
-    uint32_t h = static_cast<uint32_t>(target_id) * 2654435761u ^ (wave * 2246822519u);
-    h ^= (h >> 16);
-    h *= 0x85ebca6bu;
-    h ^= (h >> 13);
-    float x = 3000.0f + static_cast<float>(h % 44000u);
-    float y = 2500.0f + static_cast<float>((h / 44000u) % 20000u);
-    return sim::Vector3{x, y, 50.0f};
+std::vector<sim::TargetEntity> generate_world_entities() {
+    std::vector<sim::TargetEntity> entities;
+    entities.reserve(105);
+
+    // 5 non-hostile civilian landmarks for friend-vs-foe OBJECT_INSPECTION
+    const sim::Vector3 civilian_coords[5] = {
+        {12500.0f, 12500.0f, 50.0f},
+        {8000.0f, 18500.0f, 50.0f},
+        {21000.0f, 6500.0f, 50.0f},
+        {31500.0f, 8000.0f, 50.0f},
+        {41500.0f, 17500.0f, 50.0f},
+    };
+    for (int32_t id = 0; id < 5; ++id) {
+        entities.push_back(sim::TargetEntity{id, civilian_coords[id], 100.0f, false, 200.0f, true});
+    }
+
+    // 100 deterministic hostile enemies spread across West Sector, border handoff zone, and East Sector
+    for (int32_t idx = 0; idx < 100; ++idx) {
+        int32_t id = 5 + idx;
+        uint32_t h1 = static_cast<uint32_t>(id) * 2654435761u ^ 0x9E3779B9u;
+        h1 ^= (h1 >> 16);
+        h1 *= 0x85ebca6bu;
+        h1 ^= (h1 >> 13);
+
+        uint32_t h2 = static_cast<uint32_t>(id) * 2246822519u ^ 0x7F4A7C15u;
+        h2 ^= (h2 >> 16);
+        h2 *= 0xc2b2ae35u;
+        h2 ^= (h2 >> 13);
+
+        float x = 0.0f;
+        if (idx < 10) {
+            // 10 border enemies near X = 25,000 m to trigger cross-sector fusion & reinforcements
+            x = 24250.0f + static_cast<float>(h1 % 1500u);
+        } else if (idx < 55) {
+            // 45 enemies in West Sector (Node 0)
+            x = 1500.0f + static_cast<float>(h1 % 22500u);
+        } else {
+            // 45 enemies in East Sector (Node 1)
+            x = 26000.0f + static_cast<float>(h1 % 22500u);
+        }
+        float y = 1500.0f + static_cast<float>(h2 % 22000u);
+        entities.push_back(
+            sim::TargetEntity{id, sim::Vector3{x, y, 50.0f}, 100.0f, true, 200.0f, true});
+    }
+    return entities;
 }
 }  // namespace
 
@@ -90,16 +127,10 @@ int main(int argc, char** argv) {
     sim::SimulationEngine engine(rank, size);
     engine.initialize_agents(drones_per_node);
 
-    // Seed shared simulated TargetEntity objects (hostile and non-hostile)
-    std::vector<sim::TargetEntity> world_entities = {
-        sim::TargetEntity{0, sim::Vector3{12500.0f, 12500.0f, 50.0f}, 100.0f, false, 200.0f, true},
-        sim::TargetEntity{1, sim::Vector3{24900.0f, 12600.0f, 50.0f}, 100.0f, true, 200.0f, true},
-        sim::TargetEntity{2, sim::Vector3{37500.0f, 12500.0f, 50.0f}, 100.0f, true, 200.0f, true},
-        sim::TargetEntity{3, sim::Vector3{14000.0f, 7000.0f, 50.0f}, 100.0f, true, 200.0f, true},
-        sim::TargetEntity{4, sim::Vector3{33000.0f, 18500.0f, 50.0f}, 100.0f, true, 200.0f, true}};
+    // Seed shared simulated TargetEntity objects (5 civilian + 100 hostile enemies)
+    std::vector<sim::TargetEntity> world_entities = generate_world_entities();
     engine.set_target_entities(world_entities);
-    std::vector<int> dead_steps(world_entities.size(), 0);
-    std::vector<uint32_t> target_wave(world_entities.size(), 1);
+    std::vector<bool> kill_logged(world_entities.size(), false);
 
     // 4. Initialize Subsystem Managers
     sim::MigrationManager migration_mgr(engine, mpi);
@@ -150,10 +181,15 @@ int main(int argc, char** argv) {
                     if (te.id == dmg.target_id && !te.alive) target_killed = true;
                 }
                 if (target_killed) {
-                    telemetry_bridge.record_event(
-                        static_cast<uint32_t>(step), "KILL",
-                        "Enemy #" + std::to_string(dmg.target_id) + " ELIMINATED by Drone #" +
-                            std::to_string(dmg.attacker_drone_id) + " (2/2 hits)");
+                    fusion_mgr.mark_target_eliminated(dmg.target_id);
+                    size_t tid_idx = static_cast<size_t>(dmg.target_id);
+                    if (tid_idx < kill_logged.size() && !kill_logged[tid_idx]) {
+                        kill_logged[tid_idx] = true;
+                        telemetry_bridge.record_event(
+                            static_cast<uint32_t>(step), "KILL",
+                            "Enemy #" + std::to_string(dmg.target_id) + " ELIMINATED by Drone #" +
+                                std::to_string(dmg.attacker_drone_id) + " (2/2 hits)");
+                    }
                 } else {
                     telemetry_bridge.record_event(
                         static_cast<uint32_t>(step), "COMBAT",
@@ -238,6 +274,14 @@ int main(int argc, char** argv) {
                                      evt.damage,      evt.hit};
                 engine.apply_damage_event(dmg);
                 fusion_mgr.apply_damage_to_track(evt.target_id, evt.damage);
+                for (const auto& te : engine.get_target_entities()) {
+                    if (te.id == dmg.target_id && !te.alive) {
+                        fusion_mgr.mark_target_eliminated(dmg.target_id);
+                        size_t tid_idx = static_cast<size_t>(dmg.target_id);
+                        if (tid_idx < kill_logged.size()) kill_logged[tid_idx] = true;
+                        break;
+                    }
+                }
             }
         }
         for (const auto& hb : incoming_heartbeats) {
@@ -284,23 +328,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Deterministically respawn eliminated hostile targets at fresh coordinates after 60 steps
-        // (3s)
-        auto& entities = engine.get_mutable_target_entities();
-        for (size_t i = 0; i < entities.size(); ++i) {
-            if (!entities[i].alive && entities[i].is_hostile) {
-                dead_steps[i]++;
-                if (dead_steps[i] >= 60) {
-                    dead_steps[i] = 0;
-                    target_wave[i]++;
-                    entities[i].position = deterministic_spawn_pos(entities[i].id, target_wave[i]);
-                    entities[i].hp = 100.0f;
-                    entities[i].alive = true;
-                }
-            } else {
-                dead_steps[i] = 0;
-            }
-        }
+        // Eliminated targets remain dead so Enemies (alive / elim.) updates accurately throughout the run
 
         // Throttled (15 FPS) non-blocking JSON telemetry snapshot
         telemetry_bridge.publish_snapshot(static_cast<uint32_t>(step), engine, fusion_mgr,
