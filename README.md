@@ -124,6 +124,9 @@ For in-depth diagrams and message formats, see [ARCHITECTURE.md](ARCHITECTURE.md
 
 ## 🚀 Quick Start Guide
 
+> **Zero-friction setup (for Humans & AI Agents — 1 PC or 2 PCs over LAN: Windows ↔ macOS / Windows ↔ Windows):**  
+> Give **[RUN_GUIDE.md](RUN_GUIDE.md)** to your AI agent (it will automatically build, check ports/firewall, and start `http://localhost:3000`), or double-click `start.command` (macOS) / `start.bat` (Windows) — then just click **Launch** in the browser.
+
 ### 1. Prerequisites
 
 - **C++ Compiler:** MSVC 2022 (Windows), Clang 15+ (macOS), or GCC 11+ (Linux) with C++20 support

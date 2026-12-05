@@ -1055,12 +1055,15 @@
     let zoomIdx = 0;
     let camX = 25000;
     let camY = 12500;
+    let diveAnim = null;
+    let prevZoomBeforeDive = null;
     let paused = false;
     let demoMode = false;
     let tourActive = false;
     let tourStageIdx = 0;
     let tourStageStartMs = 0;
     let trackedDroneId = null;
+    let followCam = false;
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1127,8 +1130,48 @@
       if (inBtn) inBtn.disabled = zoomIdx >= ZOOM_LEVELS.length - 1;
     }
 
+    function currentSpanM() {
+      return diveAnim ? diveAnim.curSpan : ZOOM_LEVELS[zoomIdx].spanM;
+    }
+
+    // 3-step GTA-style altitude drop easing (3 crisp snaps with brief holds)
+    function gtaStepEase(t) {
+      const clamped = Math.max(0, Math.min(1, t));
+      const step = Math.min(2, Math.floor(clamped * 3));
+      const local = (clamped * 3) - step;
+      const snap = 1 - Math.pow(1 - Math.min(1, local / 0.72), 3);
+      return (step + snap) / 3;
+    }
+
+    function startCameraDive(targetX, targetY, targetZoomIdx, followDrone) {
+      if (tourActive) stopTour();
+      followCam = Boolean(followDrone);
+      const clampedIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, targetZoomIdx));
+      const toSpan = ZOOM_LEVELS[clampedIdx].spanM;
+      if (reducedMotion) {
+        diveAnim = null;
+        setZoomIdx(clampedIdx, targetX, targetY);
+        return;
+      }
+      const fromSpan = currentSpanM();
+      diveAnim = {
+        startMs: performance.now(),
+        durationMs: followDrone ? 900 : 520,
+        fromX: camX,
+        fromY: camY,
+        fromSpan,
+        curSpan: fromSpan,
+        toX: Math.max(0, Math.min(WORLD_W, targetX)),
+        toY: Math.max(0, Math.min(WORLD_H, targetY)),
+        toSpan,
+        toZoomIdx: clampedIdx,
+        followDrone
+      };
+    }
+
     function setZoomIdx(idx, anchorWX = null, anchorWY = null, fromTour = false) {
       if (!fromTour && tourActive) stopTour();
+      diveAnim = null;
       zoomIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, idx));
       syncZoomUI();
 
@@ -1150,11 +1193,19 @@
     }
 
     function clearSelection() {
+      const returnIdx = prevZoomBeforeDive;
+      prevZoomBeforeDive = null;
       trackedDroneId = null;
+      followCam = false;
       document.getElementById('focusClearBtn').style.display = 'none';
       document.getElementById('focusTitle').textContent = 'Click any drone or event to inspect';
       document.getElementById('focusBody').textContent =
         'Drag the map to pan, scroll or use - / + to zoom. Amber rings mark drones evading enemy fire; gold arcs mark drones transferring across the 25 km MPI border.';
+      if (returnIdx !== null && returnIdx < zoomIdx) {
+        const tx = returnIdx === 0 ? 25000 : camX;
+        const ty = returnIdx === 0 ? 12500 : camY;
+        startCameraDive(tx, ty, returnIdx, false);
+      }
     }
 
     function focusBoundary() {
@@ -1270,7 +1321,7 @@
     window.addEventListener('mouseup', e => {
       if (dragging && !movedDuringDrag && e.target === canvas) {
         const rect = canvas.getBoundingClientRect();
-        const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+        const pxPerM = viewW / currentSpanM();
         const clickWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
         const clickWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
         const { allDrones } = collectScene();
@@ -1281,10 +1332,16 @@
         }
         const maxPickMeters = Math.max(80, 28 / pxPerM);
         if (nearest && bestD <= maxPickMeters) {
+          if (prevZoomBeforeDive === null && zoomIdx < 4) prevZoomBeforeDive = zoomIdx;
           trackedDroneId = nearest.id;
+          startCameraDive(nearest.x, nearest.y, Math.max(zoomIdx, 4), true);
         }
       }
       dragging = false;
+    });
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && trackedDroneId !== null) clearSelection();
     });
 
     window.addEventListener('mousemove', e => {
@@ -1292,9 +1349,11 @@
       const dx = e.clientX - lastMX, dy = e.clientY - lastMY;
       if (Math.hypot(dx, dy) > 3) {
         movedDuringDrag = true;
+        diveAnim = null;
+        followCam = false;
         if (tourActive) stopTour();
       }
-      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+      const pxPerM = viewW / currentSpanM();
       camX = Math.max(0, Math.min(WORLD_W, camX - dx / pxPerM));
       camY = Math.max(0, Math.min(WORLD_H, camY - dy / pxPerM));
       lastMX = e.clientX;
@@ -1308,7 +1367,7 @@
       if (now - lastWheelMs < 110) return;
       lastWheelMs = now;
       const rect = canvas.getBoundingClientRect();
-      const pxPerM = viewW / ZOOM_LEVELS[zoomIdx].spanM;
+      const pxPerM = viewW / currentSpanM();
       const hoverWX = camX + (e.clientX - rect.left - viewW * 0.5) / pxPerM;
       const hoverWY = camY + (e.clientY - rect.top - viewH * 0.5) / pxPerM;
       if (e.deltaY < 0 && zoomIdx < ZOOM_LEVELS.length - 1) setZoomIdx(zoomIdx + 1, hoverWX, hoverWY);
@@ -2212,14 +2271,45 @@
       }
 
       const trackedDrone = trackedDroneId !== null ? allDrones.find(d => d.id === trackedDroneId) : null;
-      if (trackedDrone && zoomIdx >= 2 && !dragging && !tourActive && !paused) {
+      let diveFlashAlpha = 0;
+      if (diveAnim) {
+        if (diveAnim.followDrone && trackedDrone) {
+          diveAnim.toX = trackedDrone.x;
+          diveAnim.toY = trackedDrone.y;
+        }
+        const rawT = (tNow - diveAnim.startMs) / diveAnim.durationMs;
+        if (rawT >= 1) {
+          camX = diveAnim.toX;
+          camY = diveAnim.toY;
+          zoomIdx = diveAnim.toZoomIdx;
+          diveAnim = null;
+          syncZoomUI();
+        } else {
+          const k = diveAnim.followDrone ? gtaStepEase(rawT) : (1 - Math.pow(1 - rawT, 3));
+          camX = diveAnim.fromX + (diveAnim.toX - diveAnim.fromX) * k;
+          camY = diveAnim.fromY + (diveAnim.toY - diveAnim.fromY) * k;
+          // Log-space span interpolation gives a smooth altitude-drop feel
+          diveAnim.curSpan = diveAnim.fromSpan * Math.pow(diveAnim.toSpan / diveAnim.fromSpan, k);
+          let nearestIdx = 0;
+          for (let i = 1; i < ZOOM_LEVELS.length; i++) {
+            if (Math.abs(ZOOM_LEVELS[i].spanM - diveAnim.curSpan) <
+                Math.abs(ZOOM_LEVELS[nearestIdx].spanM - diveAnim.curSpan)) nearestIdx = i;
+          }
+          if (nearestIdx !== zoomIdx) { zoomIdx = nearestIdx; syncZoomUI(); }
+          if (diveAnim.followDrone) {
+            const beatPhase = (rawT * 3) % 1;
+            diveFlashAlpha = beatPhase < 0.22 ? (1 - beatPhase / 0.22) * 0.14 : 0;
+          }
+        }
+      } else if (trackedDrone && followCam && zoomIdx >= 2 && !dragging && !tourActive && !paused) {
         camX += (trackedDrone.x - camX) * 0.14;
         camY += (trackedDrone.y - camY) * 0.14;
       }
 
+      const activeSpanM = currentSpanM();
       const level = ZOOM_LEVELS[zoomIdx];
-      const pxPerM = viewW / level.spanM;
-      const halfW = level.spanM * 0.6;
+      const pxPerM = viewW / activeSpanM;
+      const halfW = activeSpanM * 0.6;
       const halfH = (viewH / pxPerM) * 0.6;
       const autonomous = Boolean((nodeData[0] && nodeData[0].autonomous_mode) || (nodeData[1] && nodeData[1].autonomous_mode));
 
@@ -2396,6 +2486,11 @@
           pop.isKill ? '#fecaca' : '#fef08a'
         );
         ctx.restore();
+      }
+
+      if (diveFlashAlpha > 0.005) {
+        ctx.fillStyle = `rgba(186, 230, 253, ${diveFlashAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, viewW, viewH);
       }
 
       updateHUD(scene, trackedDrone, tNow);
