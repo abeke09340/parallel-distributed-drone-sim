@@ -124,17 +124,26 @@ void Drone::update_threat_and_fsm(const std::vector<TargetEntity>& target_entiti
         }
     }
 
-    // Hostile return-fire damage inside threat radius (scales with proximity)
+    // Hostile return-fire inside threat radius: hits slightly less often than drones,
+    // with burst damage so most low-HP drones evade while some are destroyed
     if (has_nearby_hostile) {
-        const float return_fire_dps = 2.5f + 4.5f * max_proximity_threat;
-        state_.hp = std::max(0.0f, state_.hp - return_fire_dps * dt);
-        if (state_.hp <= 0.0f) {
-            state_.status = DroneStatus::FAILED;
-            state_.velocity = Vector3{0.0f, 0.0f, 0.0f};
-            state_.firing_target_id = -1;
-            state_.assigned_task_id = -1;
-            state_.threat_level = 1.0f;
-            return;
+        uint32_t rf_seed = make_deterministic_seed(
+            state_.id, static_cast<uint32_t>(std::abs(state_.position.x) * 10.0f),
+            static_cast<uint32_t>(std::abs(state_.position.y) * 10.0f) ^ 0xA5A5u);
+        std::mt19937 rf_rng(rf_seed);
+        const float hit_rate_per_sec = 0.12f + 0.14f * max_proximity_threat;
+        const float step_hit_prob = std::clamp(hit_rate_per_sec * dt, 0.0f, 0.25f);
+        if (static_cast<float>(rf_rng() % 10000u) < step_hit_prob * 10000.0f) {
+            const float shot_dmg = 35.0f + 15.0f * max_proximity_threat;
+            state_.hp = std::max(0.0f, state_.hp - shot_dmg);
+            if (state_.hp <= 0.0f) {
+                state_.status = DroneStatus::FAILED;
+                state_.velocity = Vector3{0.0f, 0.0f, 0.0f};
+                state_.firing_target_id = -1;
+                state_.assigned_task_id = -1;
+                state_.threat_level = 1.0f;
+                return;
+            }
         }
     }
 
@@ -274,11 +283,11 @@ void Drone::try_fire(const std::vector<TargetEntity>& target_entities, uint32_t 
         return;
     }
 
-    // Deterministic 10% miss probability preserving OpenMP Thread-Invariance
+    // Deterministic 50% miss probability preserving OpenMP Thread-Invariance
     uint32_t seed =
         make_deterministic_seed(state_.id, current_step, static_cast<uint32_t>(chosen->id) + 777u);
     std::mt19937 rng(seed);
-    bool is_hit = ((rng() % 10u) != 0u);  // 90% hit, 10% miss
+    bool is_hit = ((rng() % 2u) == 0u);  // 50% hit, 50% miss
 
     DamageEvent evt;
     evt.target_id = chosen->id;
@@ -289,7 +298,7 @@ void Drone::try_fire(const std::vector<TargetEntity>& target_entities, uint32_t 
     evt.damage = is_hit ? 50.0f : 0.0f;  // 50 HP/shot -> 2 hits eliminate 100 HP target
     out_events.push_back(evt);
 
-    state_.fire_cooldown = 1.5f;  // 1.5 s weapon cooldown
+    state_.fire_cooldown = 2.2f;  // 2.2 s weapon cooldown
 }
 
 }  // namespace sim
