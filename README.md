@@ -30,16 +30,16 @@ This project implements a high-performance, fault-tolerant distributed multi-age
 
 ---
 
-## 🛠 Технологический стек проекта
+## 🛠 Technology Stack
 
 ```
 +-----------------------------------------------------------------------------------+
-| 1. C++20        | Чистая логика дронов, физика, сенсоры и миссии                  |
-| 2. OpenMP       | #pragma omp parallel for — параллелим расчеты роя по ядрам ПК   |
-| 3. OpenMPI      | Связь между нодами: передача дронов при миграции и синхронизация|
-| 4. CMake        | Сборка всего проекта одной командой (make / ninja)              |
-| 5. TCP/Sockets  | Легковесный стриминг кадров (JSON/координаты) из C++ наружу    |
-| 6. Visualizer   | Экран: граница X=500, синие/зеленые дроны, живая миграция роя   |
+| 1. C++20        | Core drone logic, kinematics, sensors, and missions             |
+| 2. OpenMP       | #pragma omp parallel for — parallel swarm updates across cores  |
+| 3. MPI / TCP    | Inter-node messaging: agent migration, fusion & heartbeats      |
+| 4. CMake        | Cross-platform single-command project build                     |
+| 5. TCP/Sockets  | Lightweight HTTP/JSON telemetry streaming from C++ nodes        |
+| 6. Visualizer   | Airspace map: X = 25 km boundary, live swarm migration & combat |
 +-----------------------------------------------------------------------------------+
 ```
 
